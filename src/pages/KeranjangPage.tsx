@@ -107,13 +107,13 @@ export const KeranjangPage: React.FC = () => {
       if (res.success) {
         setOrderSuccessMsg({
           id: res.orderId || 'BC-000',
-          msg: `Pesanan berhasil diproses! Nomor Pesanan Anda: #${res.orderId}. Terima kasih telah memesan di Bintang Cake.`
+          msg: `Pesanan berhasil diproses! Nomor Pesanan Anda: #${res.orderId}. Terima kasih telah memesan di Bintang Cake and Cookies.`
         });
         clearCart();
       } else {
         setOrderSuccessMsg({
           id: res.orderId || 'BC-000',
-          msg: `Pesanan berhasil dicatat! Nomor Pesanan Anda: #${res.orderId}.`
+          msg: `Pesanan berhasil dicatat! Nomor Pesanan Anda: #${res.orderId}. Terima kasih telah memesan di Bintang Cake and Cookies.`
         });
         clearCart();
       }
@@ -161,12 +161,15 @@ export const KeranjangPage: React.FC = () => {
           <CheckCircle2 className="w-10 h-10" />
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <h3 className="font-serif font-bold text-xl text-[#3D2314]">
             Pesanan Berhasil Diterima!
           </h3>
           <p className="text-xs text-[#6B5749] max-w-sm mx-auto leading-relaxed">
             {orderSuccessMsg.msg}
+          </p>
+          <p className="text-xs font-semibold text-[#4A2810] max-w-sm mx-auto leading-relaxed bg-[#FBF3E8] border border-[#EBDCCF] rounded-2xl px-4 py-2.5">
+            Lanjutkan untuk konfirmasi pemesanan ke WhatsApp (0821-5873-9760) untuk menyelesaikan pesanan.
           </p>
         </div>
 
