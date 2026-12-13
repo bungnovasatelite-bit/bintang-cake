@@ -17,6 +17,7 @@ import {
   AlertCircle,
   MessageCircle,
   MessageSquare,
+  Banknote,
 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useNavigation } from '../context/NavigationContext';
@@ -30,7 +31,13 @@ export const KeranjangPage: React.FC = () => {
 
   // Delivery mode state
   const [deliveryMode, setDeliveryMode] = useState<'pickup' | 'courier'>('pickup');
-  const [paymentMethod, setPaymentMethod] = useState<'qris' | 'transfer'>('qris');
+  const [paymentMethod, setPaymentMethod] = useState<'qris' | 'transfer' | 'cod'>('qris');
+
+  const paymentMethodLabel: Record<'qris' | 'transfer' | 'cod', string> = {
+    qris: 'QRIS Instant',
+    transfer: 'Transfer Bank',
+    cod: 'COD (Cash on Delivery)',
+  };
 
   // Calon pembeli selalu mulai dari kosong sehingga mengisi data masing-masing
   const [customerName, setCustomerName] = useState('');
@@ -148,7 +155,7 @@ export const KeranjangPage: React.FC = () => {
       `*Metode:* ${deliveryMode === 'pickup' ? 'Diambil ke Toko' : 'Kurir Pengantaran'}\n` +
       (deliveryMode === 'courier' && deliveryAddress ? `*Alamat Pengantaran:* ${deliveryAddress}\n` : '') +
       `*Jadwal:* Menunggu Konfirmasi & Penjadwalan oleh Admin Bintang Cake\n` +
-      `*Metode Pembayaran:* ${paymentMethod === 'qris' ? 'QRIS Instant' : 'Transfer Bank'}\n\n` +
+      `*Metode Pembayaran:* ${paymentMethodLabel[paymentMethod]}\n\n` +
       (allNotes.length > 0 ? `*Kartu Ucapan / Catatan:*\n${allNotes.map(n => `• ${n}`).join('\n')}\n\n` : '') +
       `*Rincian Kemasan & Produk:*\n${itemsList}\n\n` +
       `*Total Tagihan:* ${formatIDR(grandTotal)}\n\n` +
@@ -202,7 +209,7 @@ export const KeranjangPage: React.FC = () => {
           </div>
           <div className="flex justify-between">
             <span className="text-[#8C7A6B]">Pembayaran:</span>
-            <span className="font-semibold text-[#3D2314] uppercase">{paymentMethod === 'qris' ? 'QRIS Instant' : 'Transfer Bank'}</span>
+            <span className="font-semibold text-[#3D2314] uppercase">{paymentMethodLabel[paymentMethod]}</span>
           </div>
         </div>
 
@@ -664,6 +671,42 @@ export const KeranjangPage: React.FC = () => {
                 <p className="text-[10px] text-[#8C7A6B] text-center">
                   Silakan transfer tepat sesuai total tagihan (<span className="font-price font-bold text-[#3D2314]">{formatIDR(grandTotal)}</span>).
                 </p>
+              </div>
+            )}
+          </div>
+
+          {/* Pilihan 3: COD (Cash on Delivery) */}
+          <div
+            onClick={() => setPaymentMethod('cod')}
+            className={`p-3 rounded-2xl border transition-all cursor-pointer ${
+              paymentMethod === 'cod'
+                ? 'border-[#4A2810] bg-[#FAF5EE] shadow-xs'
+                : 'border-[#EFE5D9] hover:bg-[#FAF5EE]/50'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="paymentMethod"
+                  checked={paymentMethod === 'cod'}
+                  onChange={() => setPaymentMethod('cod')}
+                  className="accent-[#4A2810]"
+                />
+                <div>
+                  <span className="text-xs font-bold text-[#3D2314]">COD (Cash on Delivery)</span>
+                  <p className="text-[10px] text-[#8C7A6B]">Bayar tunai langsung saat pesanan diterima / diambil</p>
+                </div>
+              </div>
+              <Banknote className={`w-5 h-5 ${paymentMethod === 'cod' ? 'text-[#4A2810]' : 'text-[#8C7A6B]'}`} />
+            </div>
+
+            {paymentMethod === 'cod' && (
+              <div className="mt-3 pt-3 border-t border-[#E8DACB] space-y-1.5 animate-fade-in text-xs">
+                <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] text-[10.5px] text-[#5C4534] leading-relaxed">
+                  Pembayaran dilakukan secara tunai langsung saat pesanan diterima oleh kurir atau saat diambil di toko sebesar{' '}
+                  <span className="font-price font-bold text-[#3D2314]">{formatIDR(grandTotal)}</span>.
+                </div>
               </div>
             )}
           </div>
