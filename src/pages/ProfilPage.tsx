@@ -73,7 +73,7 @@ export const ProfilPage: React.FC = () => {
           </div>
 
           <a
-            href={`https://wa.me/${officialWaNumber}?text=Halo%20Bintang%20Cake,%20saya%20ingin%20bertanya%20seputar%20produk%20dan%20pemesanan.`}
+            href={`https://wa.me/${officialWaNumber}?text=Halo%20Bintang%20Cake%20and%20Cookies,%20saya%20ingin%20bertanya%20seputar%20produk%20dan%20pemesanan.`}
             target="_blank"
             rel="noreferrer"
             className="px-3 py-2 rounded-xl bg-[#25D366] hover:bg-[#20ba59] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all shrink-0 cursor-pointer"
@@ -105,7 +105,7 @@ export const ProfilPage: React.FC = () => {
       {/* 4. Menu Informasi & Alamat Toko */}
       <section className="rounded-3xl bg-[#FFFDFB] border border-[#EFE5D9] shadow-sm divide-y divide-[#F5EFE6] overflow-hidden">
         <a
-          href={`https://wa.me/${officialWaNumber}?text=Halo%20Bintang%20Cake,%20saya%20ingin%20tanya%20alamat%20lokasi%20pengambilan.`}
+          href={`https://wa.me/${officialWaNumber}?text=Halo%20Bintang%20Cake%20and%20Cookies,%20saya%20ingin%20tanya%20alamat%20lokasi%20pengambilan.`}
           target="_blank"
           rel="noreferrer"
           className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-[#FAF5EE] transition-colors text-left"
@@ -121,7 +121,7 @@ export const ProfilPage: React.FC = () => {
         </a>
 
         <a
-          href={`https://wa.me/${officialWaNumber}?text=Halo%20Bintang%20Cake,%20saya%20ingin%20konsultasi%20kue%20custom%20atau%20hampers.`}
+          href={`https://wa.me/${officialWaNumber}?text=Halo%20Bintang%20Cake%20and%20Cookies,%20saya%20ingin%20konsultasi%20kue%20custom%20atau%20hampers.`}
           target="_blank"
           rel="noreferrer"
           className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-[#FAF5EE] transition-colors text-left"

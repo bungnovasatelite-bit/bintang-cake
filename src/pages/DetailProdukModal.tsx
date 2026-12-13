@@ -972,7 +972,7 @@ export const DetailProdukModal: React.FC = () => {
         <div className="sticky bottom-0 bg-[#FAF5EE]/95 backdrop-blur-md px-4 py-3 border-t border-[#E8DACB] flex items-center gap-2">
           <a
             href={`https://wa.me/6282158739760?text=${encodeURIComponent(
-              `Halo Bintang Cake, saya ingin tanya seputar produk ${selectedProduct.name} (${
+              `Halo Bintang Cake and Cookies, saya ingin tanya seputar produk ${selectedProduct.name} (${
                 isCookieOrLidah ? selectedCookiePackage.name : currentCakeSize.name
               }).`
             )}`}

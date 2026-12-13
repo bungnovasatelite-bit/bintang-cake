@@ -141,7 +141,9 @@ export const KeranjangPage: React.FC = () => {
   if (orderSuccessMsg) {
     const itemsList = lastOrderedItems.length > 0
       ? lastOrderedItems.map(it => `• ${it.quantity}x ${it.name} [${it.selectedSize || it.packageType}] - ${formatIDR(it.price * it.quantity)}`).join('\n')
-      : 'Pesanan Aneka Kue Bintang Cake';
+      : 'Pesanan Aneka Kue Bintang Cake and Cookies';
+
+    const lastOrderedTotal = lastOrderedItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
 
     const allNotes = [
       ...lastOrderedItems.map(it => it.note).filter(Boolean),
@@ -149,16 +151,16 @@ export const KeranjangPage: React.FC = () => {
     ].filter(Boolean);
 
     const waText = encodeURIComponent(
-      `Halo Bintang Cake, saya sudah membuat pesanan dengan No Pesanan *#${orderSuccessMsg.id}*.\n\n` +
+      `Halo Bintang Cake and Cookies, saya sudah membuat pesanan dengan No Pesanan *#${orderSuccessMsg.id}*.\n\n` +
       `*Nama Pemesan:* ${customerName}\n` +
       `*No. WhatsApp:* ${customerPhone}\n` +
       `*Metode:* ${deliveryMode === 'pickup' ? 'Diambil ke Toko' : 'Kurir Pengantaran'}\n` +
       (deliveryMode === 'courier' && deliveryAddress ? `*Alamat Pengantaran:* ${deliveryAddress}\n` : '') +
-      `*Jadwal:* Menunggu Konfirmasi & Penjadwalan oleh Admin Bintang Cake\n` +
+      `*Jadwal:* Menunggu Konfirmasi & Penjadwalan oleh Admin Bintang Cake and Cookies\n` +
       `*Metode Pembayaran:* ${paymentMethodLabel[paymentMethod]}\n\n` +
       (allNotes.length > 0 ? `*Kartu Ucapan / Catatan:*\n${allNotes.map(n => `• ${n}`).join('\n')}\n\n` : '') +
       `*Rincian Kemasan & Produk:*\n${itemsList}\n\n` +
-      `*Total Tagihan:* ${formatIDR(grandTotal)}\n\n` +
+      `*Total Tagihan:* ${formatIDR(lastOrderedTotal)}\n\n` +
       `Mohon segera diproses dan dikonfirmasi jadwalnya ya Admin. Terima kasih!`
     );
 
