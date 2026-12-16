@@ -501,6 +501,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               customerReviews: resolvedReviews,
             };
             const migrated = autoMigratePackagingImages(cloudData.products, rawConfig);
+            productsRef.current = migrated.products;
+            storeConfigRef.current = migrated.storeConfig;
             setProducts(migrated.products);
             setStoreConfig(migrated.storeConfig);
             try {

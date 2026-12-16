@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   ShieldCheck,
@@ -432,10 +433,16 @@ export const BerandaPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Modal / Form Tulis Pesan & Ulasan Pelanggan */}
-      {isReviewModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-          <div className="w-full max-w-sm bg-[#FAF5EE] rounded-3xl border border-[#E8DACB] shadow-2xl overflow-hidden p-5 space-y-3.5">
+      {/* Modal / Form Tulis Pesan & Ulasan Pelanggan (Portal agar selalu di tengah layar & di atas BottomNav) */}
+      {isReviewModalOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          onClick={() => setIsReviewModalOpen(false)}
+          className="fixed inset-0 z-[999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-[#FAF5EE] rounded-3xl border border-[#E8DACB] shadow-2xl p-5 space-y-3.5"
+          >
             <div className="flex items-center justify-between border-b border-[#E8DACB] pb-2.5">
               <div className="flex items-center gap-2">
                 <MessageSquareQuote className="w-4 h-4 text-[#8B5E3C]" />
@@ -444,8 +451,10 @@ export const BerandaPage: React.FC = () => {
                 </h4>
               </div>
               <button
+                type="button"
                 onClick={() => setIsReviewModalOpen(false)}
                 className="p-1 rounded-full text-[#8C7A6B] hover:text-[#3D2314] cursor-pointer"
+                aria-label="Tutup form ulasan"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -522,10 +531,12 @@ export const BerandaPage: React.FC = () => {
                 <textarea
                   rows={3}
                   value={reviewerComment}
-                  onChange={(e) => setReviewerComment(e.target.value)}
+                  onChange={(e) => {
+                    setReviewerComment(e.target.value);
+                    if (reviewError) setReviewError(null);
+                  }}
                   placeholder="Bagikan pengalaman rasa, aroma mentega Wijsman, atau kesan pesan Anda..."
                   className="w-full px-3 py-2 rounded-xl bg-white border border-[#E8DACB] text-xs text-[#3D2314] focus:outline-none focus:border-[#4A2810] resize-none"
-                  required
                 />
               </div>
 
@@ -548,7 +559,8 @@ export const BerandaPage: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 7. Consultation Call to Action */}

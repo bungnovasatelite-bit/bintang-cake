@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Trash2,
   Plus,
@@ -334,11 +335,11 @@ export const KeranjangPage: React.FC = () => {
   );
 
   const renderQrisZoomModal = () => {
-    if (qrisModalAmount === null || !storeConfig.qrisImage) return null;
-    return (
+    if (qrisModalAmount === null || !storeConfig.qrisImage || typeof document === 'undefined') return null;
+    return createPortal(
       <div
         onClick={() => setQrisModalAmount(null)}
-        className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+        className="fixed inset-0 z-[999] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
       >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -410,7 +411,8 @@ export const KeranjangPage: React.FC = () => {
             </button>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   };
 
