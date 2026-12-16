@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Trash2,
   Plus,
@@ -8,6 +8,8 @@ import {
   Store,
   Truck,
   Clock,
+  Calendar,
+  CalendarDays,
   QrCode,
   Building2,
   ArrowRight,
@@ -29,14 +31,17 @@ export const KeranjangPage: React.FC = () => {
   const { setActiveTab } = useNavigation();
   const { storeConfig } = useCMS();
 
-  // Delivery mode state
+  // Delivery & Payment mode state
   const [deliveryMode, setDeliveryMode] = useState<'pickup' | 'courier'>('pickup');
   const [paymentMethod, setPaymentMethod] = useState<'qris' | 'transfer' | 'cod'>('qris');
+  const [codCustomerType, setCodCustomerType] = useState<'new' | 'existing'>('new');
+  const [dpPayVia, setDpPayVia] = useState<'qris' | 'transfer'>('qris');
+  const [successPayView, setSuccessPayView] = useState<'qris' | 'transfer'>('qris');
 
-  const paymentMethodLabel: Record<'qris' | 'transfer' | 'cod', string> = {
-    qris: 'QRIS Instant',
-    transfer: 'Transfer Bank',
-    cod: 'COD (Cash on Delivery)',
+  const getPaymentLabel = (method: 'qris' | 'transfer' | 'cod', codType: 'new' | 'existing') => {
+    if (method === 'qris') return 'QRIS Instant';
+    if (method === 'transfer') return 'Transfer Bank';
+    return codType === 'new' ? 'COD - Pelanggan Baru (DP 50%)' : 'COD (Pelanggan Lama)';
   };
 
   // Calon pembeli selalu mulai dari kosong sehingga mengisi data masing-masing
@@ -46,6 +51,19 @@ export const KeranjangPage: React.FC = () => {
   // Alamat pengantaran khusus pengiriman kurir
   const [deliveryAddress, setDeliveryAddress] = useState('');
 
+  // Jadwal pengantaran / pengambilan yang dapat diisi langsung oleh customer
+  const getLocalTodayStr = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+  const todayStr = getLocalTodayStr();
+  const [pickedDate, setPickedDate] = useState('');
+  const [pickedTimeSlot, setPickedTimeSlot] = useState('10:00 - 13:00 (Pagi)');
+  const [scheduleTime, setScheduleTime] = useState('');
+
   // Kotak isian kartu ucapan pesanan
   const [cartGreetingNote, setCartGreetingNote] = useState('');
 
@@ -53,9 +71,49 @@ export const KeranjangPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orderSuccessMsg, setOrderSuccessMsg] = useState<{ id: string; msg: string } | null>(null);
   const [lastOrderedItems, setLastOrderedItems] = useState<typeof items>([]);
+  const [lastScheduleTime, setLastScheduleTime] = useState('');
+  const [lastPaymentMethod, setLastPaymentMethod] = useState<'qris' | 'transfer' | 'cod'>('qris');
+  const [lastCodCustomerType, setLastCodCustomerType] = useState<'new' | 'existing'>('new');
   const [isCopied, setIsCopied] = useState(false);
 
   const grandTotal = subtotal;
+
+  const formatDateIndo = (dateStr: string) => {
+    if (!dateStr) return '';
+    try {
+      const d = new Date(dateStr + 'T00:00:00');
+      return d.toLocaleDateString('id-ID', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+    } catch {
+      return dateStr;
+    }
+  };
+
+  const getOffsetDateStr = (daysAhead: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const setQuickDate = (daysAhead: number) => {
+    setPickedDate(getOffsetDateStr(daysAhead));
+    if (validationError) setValidationError(null);
+  };
+
+  useEffect(() => {
+    if (pickedDate) {
+      setScheduleTime(`${formatDateIndo(pickedDate)} • ${pickedTimeSlot}`);
+    } else {
+      setScheduleTime('');
+    }
+  }, [pickedDate, pickedTimeSlot]);
 
   const handleCopyAccount = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -77,16 +135,21 @@ export const KeranjangPage: React.FC = () => {
       setValidationError('Silakan masukkan Alamat Lengkap Pengantaran.');
       return;
     }
+    if (!pickedDate) {
+      setValidationError('Silakan pilih Tanggal Pengambilan / Pengantaran terlebih dahulu.');
+      return;
+    }
 
     setValidationError(null);
     setIsSubmitting(true);
 
     const finalAddress = deliveryMode === 'pickup'
-      ? (storeConfig.boutiqueAddress ? `Ambil di Toko (${storeConfig.boutiqueAddress})` : 'Ambil Langsung di Toko Bintang Cake')
+      ? (storeConfig.boutiqueAddress ? `Ambil di Toko (${storeConfig.boutiqueAddress})` : 'Ambil Langsung di Toko Bintang Cake & Cookies')
       : deliveryAddress.trim();
 
-    // Jadwal sepenuhnya diisi dan ditentukan oleh Admin setelah pesanan masuk
-    const finalSchedule = 'Menunggu Konfirmasi Admin';
+    const finalSchedule = scheduleTime || `${formatDateIndo(pickedDate)} • ${pickedTimeSlot}`;
+    const paymentLabel = getPaymentLabel(paymentMethod, codCustomerType);
+    const dpAmount = paymentMethod === 'cod' && codCustomerType === 'new' ? Math.ceil(grandTotal * 0.5) : 0;
 
     try {
       const res = await pushOrderToSupabase({
@@ -98,7 +161,8 @@ export const KeranjangPage: React.FC = () => {
         subtotal,
         discount: 0,
         totalAmount: grandTotal,
-        paymentMethod,
+        paymentMethod: paymentLabel,
+        notes: dpAmount > 0 ? `COD Pelanggan Baru: Wajib DP 50% (${formatIDR(dpAmount)})` : undefined,
         items: items.map(item => ({
           productId: item.productId,
           productName: item.name,
@@ -110,6 +174,10 @@ export const KeranjangPage: React.FC = () => {
       });
 
       setLastOrderedItems([...items]);
+      setLastScheduleTime(finalSchedule);
+      setLastPaymentMethod(paymentMethod);
+      setLastCodCustomerType(codCustomerType);
+      setSuccessPayView(paymentMethod === 'transfer' ? 'transfer' : paymentMethod === 'cod' ? dpPayVia : 'qris');
 
       if (res.success) {
         setOrderSuccessMsg({
@@ -137,6 +205,77 @@ export const KeranjangPage: React.FC = () => {
   // Nomor WhatsApp tujuan konfirmasi resmi: 0821-5873-9760
   const officialWaNumber = '6282158739760';
 
+  // Reusable renderers untuk detail QRIS & Rekening Bank agar selalu konsisten di Checkout & Konfirmasi
+  const renderQrisBox = (amountToPay: number, caption?: string) => (
+    <div className="space-y-2 text-center">
+      {storeConfig.qrisImage ? (
+        <div className="inline-block p-2 bg-white rounded-2xl border border-[#E8DACB] shadow-xs">
+          <img
+            src={storeConfig.qrisImage}
+            alt="QRIS Bintang Cake & Cookies"
+            className="w-44 h-44 object-contain mx-auto rounded-lg"
+          />
+        </div>
+      ) : (
+        <div className="p-3 bg-white rounded-2xl border border-[#E8DACB] text-center">
+          <QrCode className="w-12 h-12 text-[#4A2810] mx-auto mb-1 opacity-75" />
+          <span className="text-[11px] font-bold text-[#3D2314]">QRIS Resmi Bintang Cake &amp; Cookies</span>
+        </div>
+      )}
+
+      {storeConfig.qrisCode && (
+        <p className="text-[11px] font-mono text-[#5C4534] bg-white px-2.5 py-1 rounded-lg border border-[#E8DACB] inline-block max-w-full truncate">
+          {storeConfig.qrisCode}
+        </p>
+      )}
+
+      <p className="text-[10.5px] text-[#6B5749]">
+        {caption || 'Pindai QRIS di atas untuk melakukan pembayaran sebesar'}{' '}
+        <span className="font-price font-bold text-[#3D2314]">{formatIDR(amountToPay)}</span>.
+      </p>
+    </div>
+  );
+
+  const renderBankBox = (amountToPay: number, caption?: string) => (
+    <div className="space-y-2 text-xs text-left">
+      <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <span className="text-[10px] text-[#8C7A6B] block">Bank Tujuan:</span>
+          <span className="font-bold text-[#3D2314]">{storeConfig.bankName || 'BRI (Bank Rakyat Indonesia)'}</span>
+          <span className="block font-mono text-xs text-[#4A2810] font-semibold mt-0.5 break-all">
+            {storeConfig.bankAccount || '062901777777536 a/n Inneke Sulistyanti'}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleCopyAccount(storeConfig.bankAccount || '062901777777536 a/n Inneke Sulistyanti');
+          }}
+          className="px-2.5 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-[10.5px] font-bold text-[#4A2810] hover:bg-[#F3E8DA] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+        >
+          {isCopied ? (
+            <>
+              <Check className="w-3 h-3 text-[#2C6E49]" />
+              <span className="text-[#2C6E49]">Tersalin</span>
+            </>
+          ) : (
+            <>
+              <Copy className="w-3 h-3" />
+              <span>Salin</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      <p className="text-[10.5px] text-[#6B5749] text-center">
+        {caption || 'Silakan transfer sesuai nominal'}{' '}
+        <span className="font-price font-bold text-[#3D2314]">{formatIDR(amountToPay)}</span>.
+      </p>
+    </div>
+  );
+
   // Jika pesanan telah berhasil
   if (orderSuccessMsg) {
     const itemsList = lastOrderedItems.length > 0
@@ -144,6 +283,11 @@ export const KeranjangPage: React.FC = () => {
       : 'Pesanan Aneka Kue Bintang Cake and Cookies';
 
     const lastOrderedTotal = lastOrderedItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
+    const isLastCodNew = lastPaymentMethod === 'cod' && lastCodCustomerType === 'new';
+    const lastDpAmount = isLastCodNew ? Math.ceil(lastOrderedTotal * 0.5) : 0;
+    const lastRemainingCod = lastOrderedTotal - lastDpAmount;
+    const lastPaymentLabel = getPaymentLabel(lastPaymentMethod, lastCodCustomerType);
+    const amountDueNow = isLastCodNew ? lastDpAmount : lastOrderedTotal;
 
     const allNotes = [
       ...lastOrderedItems.map(it => it.note).filter(Boolean),
@@ -156,16 +300,20 @@ export const KeranjangPage: React.FC = () => {
       `*No. WhatsApp:* ${customerPhone}\n` +
       `*Metode:* ${deliveryMode === 'pickup' ? 'Diambil ke Toko' : 'Kurir Pengantaran'}\n` +
       (deliveryMode === 'courier' && deliveryAddress ? `*Alamat Pengantaran:* ${deliveryAddress}\n` : '') +
-      `*Jadwal:* Menunggu Konfirmasi & Penjadwalan oleh Admin Bintang Cake and Cookies\n` +
-      `*Metode Pembayaran:* ${paymentMethodLabel[paymentMethod]}\n\n` +
+      `*Jadwal:* ${lastScheduleTime}\n` +
+      `*Metode Pembayaran:* ${lastPaymentLabel}\n` +
+      (isLastCodNew
+        ? `*DP 50% (Pelanggan Baru):* ${formatIDR(lastDpAmount)}\n*Sisa Bayar saat COD:* ${formatIDR(lastRemainingCod)}\n`
+        : '') +
+      `\n` +
       (allNotes.length > 0 ? `*Kartu Ucapan / Catatan:*\n${allNotes.map(n => `• ${n}`).join('\n')}\n\n` : '') +
       `*Rincian Kemasan & Produk:*\n${itemsList}\n\n` +
       `*Total Tagihan:* ${formatIDR(lastOrderedTotal)}\n\n` +
-      `Mohon segera diproses dan dikonfirmasi jadwalnya ya Admin. Terima kasih!`
+      `Mohon segera diproses ya Admin Bintang Cake and Cookies. Terima kasih!`
     );
 
     return (
-      <div className="py-12 px-4 text-center space-y-5 animate-fade-in">
+      <div className="py-10 px-4 text-center space-y-5 animate-fade-in">
         <div className="w-20 h-20 rounded-full bg-[#E3EFE3] text-[#2C6E49] flex items-center justify-center mx-auto shadow-sm">
           <CheckCircle2 className="w-10 h-10" />
         </div>
@@ -205,15 +353,90 @@ export const KeranjangPage: React.FC = () => {
               <span className="font-semibold text-[#3D2314] text-right max-w-[200px] truncate">{deliveryAddress}</span>
             </div>
           )}
-          <div className="flex justify-between border-b border-[#F5EFE6] pb-2">
-            <span className="text-[#8C7A6B]">Jadwal:</span>
-            <span className="font-semibold text-[#8B5E3C] text-right">Menunggu Konfirmasi Admin</span>
+          <div className="flex justify-between border-b border-[#F5EFE6] pb-2 gap-2">
+            <span className="text-[#8C7A6B] shrink-0">Jadwal:</span>
+            <span className="font-semibold text-[#8B5E3C] text-right">{lastScheduleTime}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-[#8C7A6B]">Pembayaran:</span>
-            <span className="font-semibold text-[#3D2314] uppercase">{paymentMethodLabel[paymentMethod]}</span>
+          <div className="flex justify-between gap-2">
+            <span className="text-[#8C7A6B] shrink-0">Pembayaran:</span>
+            <span className="font-semibold text-[#3D2314] text-right uppercase">{lastPaymentLabel}</span>
           </div>
+          {isLastCodNew && (
+            <div className="pt-2 mt-1 border-t border-[#F5EFE6] space-y-1 text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-[#8C7A6B]">DP 50% (Bayar Sekarang):</span>
+                <span className="font-price font-bold text-[#A03D2A]">{formatIDR(lastDpAmount)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#8C7A6B]">Sisa COD (Saat Terima):</span>
+                <span className="font-price font-bold text-[#3D2314]">{formatIDR(lastRemainingCod)}</span>
+              </div>
+            </div>
+          )}
         </div>
+
+        {/* Kartu Pembayaran QRIS & Rekening Bank sebelum Konfirmasi ke WhatsApp */}
+        {lastPaymentMethod === 'cod' && lastCodCustomerType === 'existing' ? (
+          <div className="p-4 rounded-3xl bg-[#FAF5EE] border border-[#EBDCCF] max-w-sm mx-auto text-xs text-[#5C4534] space-y-1">
+            <p className="font-bold text-[#3D2314]">Pembayaran COD (Pelanggan Lama)</p>
+            <p className="text-[11px] leading-relaxed">
+              Silakan siapkan pembayaran tunai sebesar{' '}
+              <span className="font-price font-bold text-[#3D2314]">{formatIDR(lastOrderedTotal)}</span> saat pesanan diterima atau diambil di toko.
+            </p>
+          </div>
+        ) : (
+          <div className="p-4 rounded-3xl bg-[#FFFDF9] border border-[#EBDCCF] max-w-sm mx-auto space-y-3 text-left shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h4 className="font-serif font-bold text-xs text-[#3D2314]">
+                  {isLastCodNew ? 'Pembayaran DP 50% (Pelanggan Baru)' : 'Detail Pembayaran Pesanan'}
+                </h4>
+                <p className="text-[10.5px] text-[#8C7A6B]">
+                  {isLastCodNew
+                    ? 'Silakan selesaikan DP 50% sebelum mengirim konfirmasi WhatsApp:'
+                    : 'Scan QRIS atau transfer ke rekening di bawah sebelum konfirmasi WhatsApp:'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 p-1 rounded-2xl bg-[#F5EFE6] gap-1">
+              <button
+                type="button"
+                onClick={() => setSuccessPayView('qris')}
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                  successPayView === 'qris'
+                    ? 'bg-white text-[#3D2314] shadow-xs'
+                    : 'text-[#8C7A6B] hover:text-[#3D2314]'
+                }`}
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                Kode QRIS
+              </button>
+              <button
+                type="button"
+                onClick={() => setSuccessPayView('transfer')}
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                  successPayView === 'transfer'
+                    ? 'bg-white text-[#3D2314] shadow-xs'
+                    : 'text-[#8C7A6B] hover:text-[#3D2314]'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                Rekening Bank
+              </button>
+            </div>
+
+            {successPayView === 'qris'
+              ? renderQrisBox(
+                  amountDueNow,
+                  isLastCodNew ? 'Pindai QRIS untuk membayar DP 50% sebesar' : 'Pindai QRIS di atas untuk melakukan pembayaran sebesar'
+                )
+              : renderBankBox(
+                  amountDueNow,
+                  isLastCodNew ? 'Silakan transfer DP 50% sebesar' : 'Silakan transfer sesuai total tagihan'
+                )}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2.5 max-w-sm mx-auto pt-2">
           <a
@@ -232,6 +455,8 @@ export const KeranjangPage: React.FC = () => {
               setCustomerName('');
               setCustomerPhone('');
               setDeliveryAddress('');
+              setPickedDate('');
+              setScheduleTime('');
               setActiveTab('produk');
             }}
             className="w-full py-3 rounded-2xl bg-[#F5EFE6] hover:bg-[#EFE5D9] text-[#4A2810] font-bold text-xs transition-colors cursor-pointer"
@@ -521,31 +746,97 @@ export const KeranjangPage: React.FC = () => {
             />
           </div>
 
-          {/* JADWAL PENGAMBILAN / PENGANTARAN: SEPENUHNYA DITENTUKAN OLEH ADMIN */}
-          <div className="p-3.5 rounded-2xl bg-[#FAF5EE] border border-[#E8DACB] flex items-start gap-3">
-            <Clock className="w-5 h-5 text-[#8B5E3C] shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h5 className="font-serif font-bold text-xs text-[#3D2314]">
-                  Jadwal Pengambilan / Pengantaran
-                </h5>
-                <span className="text-[9.5px] font-bold px-2 py-0.2 rounded-full bg-[#EAD1B6] text-[#4A2810]">
-                  Ditentukan oleh Admin
-                </span>
-              </div>
-              <p className="text-[11px] text-[#6B5749] leading-relaxed">
-                Tanggal dan jam kesiapan / pengantaran kue <strong>sepenuhnya akan ditentukan &amp; dikonfirmasi oleh Admin Toko</strong> melalui WhatsApp resmi (0821-5873-9760) setelah pesanan Anda masuk.
-              </p>
+          {/* JADWAL PENGAMBILAN / PENGANTARAN: DAPAT DIISI LANGSUNG OLEH CUSTOMER */}
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between">
+              <label className="block text-[11px] font-semibold text-[#6B5749]">
+                Tanggal &amp; Jadwal {deliveryMode === 'pickup' ? 'Pengambilan' : 'Pengantaran'}{' '}
+                <span className="text-[#A03D2A]">*</span>
+              </label>
+              <span className="text-[10px] text-[#8C7A6B]">Pilih Tanggal &amp; Waktu</span>
             </div>
+
+            {/* Tombol Pintas Tanggal Cepat */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {[
+                { label: 'Hari Ini', days: 0 },
+                { label: 'Besok', days: 1 },
+                { label: 'Lusa', days: 2 },
+              ].map((opt) => {
+                const targetIso = getOffsetDateStr(opt.days);
+                const isSelected = pickedDate === targetIso;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setQuickDate(opt.days)}
+                    className={`py-1.5 px-2 rounded-xl border text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#4A2810] text-white border-[#4A2810]'
+                        : 'bg-[#FAF5EE] hover:bg-[#F3E8DA] border-[#E8DACB] text-[#4A2810]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Input Kalender Tanggal & Pilihan Jam */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F8F3EC] border border-[#E8DACB] text-[#3D2314]">
+                <CalendarDays className="w-4 h-4 text-[#8C7A6B] shrink-0" />
+                <input
+                  type="date"
+                  min={todayStr}
+                  value={pickedDate}
+                  onChange={(e) => {
+                    setPickedDate(e.target.value);
+                    if (validationError) setValidationError(null);
+                  }}
+                  aria-label="Pilih tanggal pengantaran atau pengambilan"
+                  className="w-full bg-transparent font-medium text-xs text-[#3D2314] focus:outline-none cursor-pointer"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F8F3EC] border border-[#E8DACB] text-[#3D2314]">
+                <Clock className="w-4 h-4 text-[#8C7A6B] shrink-0" />
+                <select
+                  value={pickedTimeSlot}
+                  onChange={(e) => setPickedTimeSlot(e.target.value)}
+                  aria-label="Pilih waktu pengantaran atau pengambilan"
+                  className="w-full bg-transparent font-medium text-xs text-[#3D2314] focus:outline-none cursor-pointer"
+                >
+                  <option value="10:00 - 13:00 (Pagi)">10:00 - 13:00 (Pagi)</option>
+                  <option value="13:00 - 16:00 (Siang)">13:00 - 16:00 (Siang)</option>
+                  <option value="16:00 - 19:00 (Sore)">16:00 - 19:00 (Sore)</option>
+                  <option value="19:00 - 20:30 (Malam)">19:00 - 20:30 (Malam)</option>
+                </select>
+              </div>
+            </div>
+
+            {scheduleTime ? (
+              <div className="p-2 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-[11px] text-[#4A2810] font-semibold flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-[#2C6E49] shrink-0" />
+                <span>Jadwal Terpilih: <strong>{scheduleTime}</strong></span>
+              </div>
+            ) : (
+              <p className="text-[10px] text-[#8C7A6B] italic">
+                *Klik tombol cepat di atas atau pilih tanggal pengantaran pada kalender.
+              </p>
+            )}
           </div>
         </div>
       </section>
 
-      {/* 5. Metode Pembayaran dengan QRIS & Rekening Admin Terintegrasi */}
+      {/* 5. Metode Pembayaran dengan QRIS, Rekening Bank, & COD (DP 50% Pelanggan Baru) */}
       <section className="p-4 rounded-3xl bg-[#FFFDFB] border border-[#EFE5D9] shadow-sm space-y-3">
-        <h4 className="text-xs font-bold text-[#3D2314]">
-          Metode Pembayaran (Pratinjau)
-        </h4>
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-bold text-[#3D2314]">
+            Metode Pembayaran
+          </h4>
+          <span className="text-[10px] text-[#8C7A6B]">Pilih cara bayar</span>
+        </div>
 
         <div className="space-y-2.5">
           {/* Pilihan 1: QRIS Instant */}
@@ -579,33 +870,9 @@ export const KeranjangPage: React.FC = () => {
               <QrCode className="w-5 h-5 text-[#4A2810]" />
             </div>
 
-            {/* Tampilan Detail QRIS dari Admin */}
             {paymentMethod === 'qris' && (
-              <div className="mt-3 pt-3 border-t border-[#E8DACB] space-y-2 text-center animate-fade-in">
-                {storeConfig.qrisImage ? (
-                  <div className="inline-block p-2 bg-white rounded-2xl border border-[#E8DACB] shadow-xs">
-                    <img
-                      src={storeConfig.qrisImage}
-                      alt="QRIS Bintang Cake"
-                      className="w-40 h-40 object-contain mx-auto rounded-lg"
-                    />
-                  </div>
-                ) : (
-                  <div className="p-3 bg-white rounded-2xl border border-[#E8DACB] text-center">
-                    <QrCode className="w-12 h-12 text-[#4A2810] mx-auto mb-1 opacity-75" />
-                    <span className="text-[11px] font-bold text-[#3D2314]">QRIS Resmi Bintang Cake</span>
-                  </div>
-                )}
-
-                {storeConfig.qrisCode && (
-                  <p className="text-[11px] font-mono text-[#5C4534] bg-white px-2 py-1 rounded-lg border border-[#E8DACB] inline-block max-w-full truncate">
-                    {storeConfig.qrisCode}
-                  </p>
-                )}
-
-                <p className="text-[10px] text-[#8C7A6B]">
-                  Pindai QRIS di atas untuk melakukan pembayaran langsung.
-                </p>
+              <div className="mt-3 pt-3 border-t border-[#E8DACB] animate-fade-in">
+                {renderQrisBox(grandTotal)}
               </div>
             )}
           </div>
@@ -630,54 +897,20 @@ export const KeranjangPage: React.FC = () => {
                 />
                 <div>
                   <span className="text-xs font-bold text-[#3D2314]">Transfer Bank Manual</span>
-                  <p className="text-[10px] text-[#8C7A6B]">{storeConfig.bankName || 'BCA / Mandiri'}</p>
+                  <p className="text-[10px] text-[#8C7A6B]">{storeConfig.bankName || 'BRI (Bank Rakyat Indonesia)'}</p>
                 </div>
               </div>
               <Building2 className="w-5 h-5 text-[#8C7A6B]" />
             </div>
 
-            {/* Tampilan Detail Rekening Bank dari Admin */}
             {paymentMethod === 'transfer' && (
-              <div className="mt-3 pt-3 border-t border-[#E8DACB] space-y-2 animate-fade-in text-xs">
-                <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] text-[#8C7A6B] block">Bank Tujuan:</span>
-                    <span className="font-bold text-[#3D2314]">{storeConfig.bankName}</span>
-                    <span className="block font-mono text-xs text-[#4A2810] font-semibold mt-0.5">
-                      {storeConfig.bankAccount}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCopyAccount(storeConfig.bankAccount);
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-[10.5px] font-bold text-[#4A2810] hover:bg-[#F3E8DA] flex items-center gap-1 transition-colors cursor-pointer"
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check className="w-3 h-3 text-[#2C6E49]" />
-                        <span className="text-[#2C6E49]">Tersalin</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span>Salin</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <p className="text-[10px] text-[#8C7A6B] text-center">
-                  Silakan transfer tepat sesuai total tagihan (<span className="font-price font-bold text-[#3D2314]">{formatIDR(grandTotal)}</span>).
-                </p>
+              <div className="mt-3 pt-3 border-t border-[#E8DACB] animate-fade-in">
+                {renderBankBox(grandTotal)}
               </div>
             )}
           </div>
 
-          {/* Pilihan 3: COD (Cash on Delivery) */}
+          {/* Pilihan 3: COD (Cash on Delivery) dengan DP 50% khusus Pelanggan Baru */}
           <div
             onClick={() => setPaymentMethod('cod')}
             className={`p-3 rounded-2xl border transition-all cursor-pointer ${
@@ -696,19 +929,101 @@ export const KeranjangPage: React.FC = () => {
                   className="accent-[#4A2810]"
                 />
                 <div>
-                  <span className="text-xs font-bold text-[#3D2314]">COD (Cash on Delivery)</span>
-                  <p className="text-[10px] text-[#8C7A6B]">Bayar tunai langsung saat pesanan diterima / diambil</p>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-bold text-[#3D2314]">COD (Cash on Delivery)</span>
+                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-[#FFF0D4] text-[#A26510]">
+                      DP 50% Pelanggan Baru
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[#8C7A6B]">Pelanggan baru DP 50% • Pelanggan lama bayar saat terima</p>
                 </div>
               </div>
-              <Banknote className={`w-5 h-5 ${paymentMethod === 'cod' ? 'text-[#4A2810]' : 'text-[#8C7A6B]'}`} />
+              <Banknote className={`w-5 h-5 shrink-0 ${paymentMethod === 'cod' ? 'text-[#4A2810]' : 'text-[#8C7A6B]'}`} />
             </div>
 
             {paymentMethod === 'cod' && (
-              <div className="mt-3 pt-3 border-t border-[#E8DACB] space-y-1.5 animate-fade-in text-xs">
-                <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] text-[10.5px] text-[#5C4534] leading-relaxed">
-                  Pembayaran dilakukan secara tunai langsung saat pesanan diterima oleh kurir atau saat diambil di toko sebesar{' '}
-                  <span className="font-price font-bold text-[#3D2314]">{formatIDR(grandTotal)}</span>.
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-3 pt-3 border-t border-[#E8DACB] space-y-2.5 animate-fade-in text-xs cursor-default"
+              >
+                <div className="grid grid-cols-2 p-1 rounded-xl bg-[#EFE5D9] gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCodCustomerType('new')}
+                    className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                      codCustomerType === 'new'
+                        ? 'bg-[#4A2810] text-white shadow-xs'
+                        : 'text-[#5C4534] hover:text-[#3D2314]'
+                    }`}
+                  >
+                    Pelanggan Baru (DP 50%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCodCustomerType('existing')}
+                    className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                      codCustomerType === 'existing'
+                        ? 'bg-[#4A2810] text-white shadow-xs'
+                        : 'text-[#5C4534] hover:text-[#3D2314]'
+                    }`}
+                  >
+                    Pelanggan Lama
+                  </button>
                 </div>
+
+                {codCustomerType === 'new' ? (
+                  <div className="space-y-2.5">
+                    <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] space-y-1 text-[11px]">
+                      <p className="text-[10.5px] font-bold text-[#A03D2A]">
+                        Khusus Pelanggan Baru: Wajib DP 50% terlebih dahulu
+                      </p>
+                      <div className="flex justify-between text-[#6B5749]">
+                        <span>DP 50% (Bayar via QRIS / Rekening):</span>
+                        <span className="font-price font-bold text-[#A03D2A]">
+                          {formatIDR(Math.ceil(grandTotal * 0.5))}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[#6B5749]">
+                        <span>Sisa Bayar Tunai saat Terima (COD):</span>
+                        <span className="font-price font-bold text-[#3D2314]">
+                          {formatIDR(grandTotal - Math.ceil(grandTotal * 0.5))}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 p-1 rounded-xl bg-white border border-[#E8DACB] gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setDpPayVia('qris')}
+                        className={`py-1 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                          dpPayVia === 'qris' ? 'bg-[#FAF5EE] text-[#4A2810] border border-[#E8DACB]' : 'text-[#8C7A6B]'
+                        }`}
+                      >
+                        <QrCode className="w-3 h-3" />
+                        Bayar DP via QRIS
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDpPayVia('transfer')}
+                        className={`py-1 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                          dpPayVia === 'transfer' ? 'bg-[#FAF5EE] text-[#4A2810] border border-[#E8DACB]' : 'text-[#8C7A6B]'
+                        }`}
+                      >
+                        <Building2 className="w-3 h-3" />
+                        Bayar DP via Rekening
+                      </button>
+                    </div>
+
+                    {dpPayVia === 'qris'
+                      ? renderQrisBox(Math.ceil(grandTotal * 0.5), 'Pindai QRIS untuk membayar DP 50% sebesar')
+                      : renderBankBox(Math.ceil(grandTotal * 0.5), 'Silakan transfer DP 50% sebesar')}
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] text-[10.5px] text-[#5C4534] leading-relaxed">
+                    Khusus pelanggan lama, pembayaran dilakukan secara tunai penuh saat pesanan diterima atau diambil di toko sebesar{' '}
+                    <span className="font-price font-bold text-[#3D2314]">{formatIDR(grandTotal)}</span>.
+                  </div>
+                )}
               </div>
             )}
           </div>

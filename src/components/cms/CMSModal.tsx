@@ -2166,7 +2166,9 @@ ON CONFLICT (id) DO NOTHING;
                             {/* Total & Status Selector */}
                             <div className="flex items-center justify-between pt-1 border-t border-[#F5EFE6]">
                               <div>
-                                <span className="text-[10px] text-[#8C7A6B] block">Total Pesanan</span>
+                                <span className="text-[10px] text-[#8C7A6B] block">
+                                  Total Pesanan {ord.paymentMethod ? `• ${ord.paymentMethod}` : ''}
+                                </span>
                                 <span className="font-price font-bold text-xs sm:text-sm text-[#4A2810]">
                                   Rp {ord.totalAmount.toLocaleString('id-ID')}
                                 </span>

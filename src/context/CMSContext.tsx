@@ -225,8 +225,8 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   // Pengaturan Pembayaran
   qrisImage: '',
   qrisCode: 'NMID: ID1024344350474 - Bintang Cake & Cookies',
-  bankName: 'BCA (Bank Central Asia)',
-  bankAccount: '8210-9876-5432 a/n Bintang Cake',
+  bankName: 'BRI (Bank Rakyat Indonesia)',
+  bankAccount: '062901777777536 a/n Inneke Sulistyanti',
 };
 
 interface CMSContextType {
@@ -357,9 +357,12 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         const cleanHeroImg = (parsed.heroImage && !parsed.heroImage.includes('unsplash.com')) ? parsed.heroImage : '';
         const cleanQris = (parsed.qrisImage && !parsed.qrisImage.includes('unsplash.com')) ? parsed.qrisImage : '';
+        const isLegacyDummyBank = parsed.bankAccount?.includes('8210-9876-5432');
         rawConfig = {
           ...DEFAULT_STORE_CONFIG,
           ...parsed,
+          bankName: isLegacyDummyBank ? DEFAULT_STORE_CONFIG.bankName : (parsed.bankName || DEFAULT_STORE_CONFIG.bankName),
+          bankAccount: isLegacyDummyBank ? DEFAULT_STORE_CONFIG.bankAccount : (parsed.bankAccount || DEFAULT_STORE_CONFIG.bankAccount),
           heroImage: cleanHeroImg,
           qrisImage: cleanQris,
           heroSlides: ensure5HeroSlides(parsed.heroSlides, cleanHeroImg),
@@ -479,7 +482,24 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .single();
 
           if (storeData && storeData.config && isMounted) {
-            setStoreConfig((prev) => ({ ...prev, ...storeData.config }));
+            const incoming = storeData.config as Partial<StoreConfig>;
+            setStoreConfig((prev) => ({
+              ...prev,
+              ...incoming,
+              // Jangan timpa QRIS, rekening, logo, atau foto hero yang sudah ada dengan string kosong / placeholder
+              logoImage: incoming.logoImage && !incoming.logoImage.includes('unsplash.com') ? incoming.logoImage : prev.logoImage,
+              heroImage: incoming.heroImage && !incoming.heroImage.includes('unsplash.com') ? incoming.heroImage : prev.heroImage,
+              qrisImage: incoming.qrisImage && !incoming.qrisImage.includes('unsplash.com') ? incoming.qrisImage : prev.qrisImage,
+              qrisCode: incoming.qrisCode?.trim() ? incoming.qrisCode : prev.qrisCode,
+              bankName: incoming.bankName?.trim() ? incoming.bankName : prev.bankName,
+              bankAccount: incoming.bankAccount?.trim() ? incoming.bankAccount : prev.bankAccount,
+              heroSlides: ensure5HeroSlides(
+                incoming.heroSlides && incoming.heroSlides.some(s => s.image && !s.image.includes('unsplash.com'))
+                  ? incoming.heroSlides
+                  : prev.heroSlides,
+                incoming.heroImage && !incoming.heroImage.includes('unsplash.com') ? incoming.heroImage : prev.heroImage
+              ),
+            }));
           }
 
           const { data: prodData, error: prodErr } = await supabase
