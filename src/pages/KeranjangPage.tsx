@@ -20,6 +20,9 @@ import {
   MessageCircle,
   MessageSquare,
   Banknote,
+  Download,
+  Maximize2,
+  X,
 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useNavigation } from '../context/NavigationContext';
@@ -75,6 +78,8 @@ export const KeranjangPage: React.FC = () => {
   const [lastPaymentMethod, setLastPaymentMethod] = useState<'qris' | 'transfer' | 'cod'>('qris');
   const [lastCodCustomerType, setLastCodCustomerType] = useState<'new' | 'existing'>('new');
   const [isCopied, setIsCopied] = useState(false);
+  const [isQrisDownloaded, setIsQrisDownloaded] = useState(false);
+  const [qrisModalAmount, setQrisModalAmount] = useState<number | null>(null);
 
   const grandTotal = subtotal;
 
@@ -119,6 +124,40 @@ export const KeranjangPage: React.FC = () => {
     navigator.clipboard.writeText(text);
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2500);
+  };
+
+  const handleDownloadQris = async (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const src = storeConfig.qrisImage;
+    if (!src) return;
+
+    const ext = src.startsWith('data:image/png') ? 'png' : 'jpg';
+    const filename = `QRIS-Bintang-Cake-and-Cookies.${ext}`;
+
+    const triggerDownload = (href: string) => {
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setIsQrisDownloaded(true);
+      setTimeout(() => setIsQrisDownloaded(false), 2500);
+    };
+
+    try {
+      const res = await fetch(src);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      triggerDownload(blobUrl);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch {
+      if (src.startsWith('data:')) {
+        triggerDownload(src);
+      } else {
+        window.open(src, '_blank', 'noreferrer');
+      }
+    }
   };
 
   const handleCheckout = async () => {
@@ -207,14 +246,25 @@ export const KeranjangPage: React.FC = () => {
 
   // Reusable renderers untuk detail QRIS & Rekening Bank agar selalu konsisten di Checkout & Konfirmasi
   const renderQrisBox = (amountToPay: number, caption?: string) => (
-    <div className="space-y-2 text-center">
+    <div className="space-y-2.5 text-center">
       {storeConfig.qrisImage ? (
-        <div className="inline-block p-2 bg-white rounded-2xl border border-[#E8DACB] shadow-xs">
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setQrisModalAmount(amountToPay);
+          }}
+          className="inline-block p-2.5 bg-white rounded-2xl border border-[#E8DACB] shadow-xs cursor-pointer hover:border-[#4A2810] transition-colors group"
+          title="Ketuk untuk memperbesar & memindai QRIS"
+        >
           <img
             src={storeConfig.qrisImage}
             alt="QRIS Bintang Cake & Cookies"
             className="w-44 h-44 object-contain mx-auto rounded-lg"
           />
+          <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#8B5E3C] group-hover:text-[#4A2810]">
+            <Maximize2 className="w-3 h-3" />
+            Ketuk gambar untuk memperbesar QRIS
+          </span>
         </div>
       ) : (
         <div className="p-3 bg-white rounded-2xl border border-[#E8DACB] text-center">
@@ -224,17 +274,134 @@ export const KeranjangPage: React.FC = () => {
       )}
 
       {storeConfig.qrisCode && (
-        <p className="text-[11px] font-mono text-[#5C4534] bg-white px-2.5 py-1 rounded-lg border border-[#E8DACB] inline-block max-w-full truncate">
-          {storeConfig.qrisCode}
-        </p>
+        <div>
+          <p className="text-[11px] font-mono text-[#5C4534] bg-white px-2.5 py-1 rounded-lg border border-[#E8DACB] inline-block max-w-full truncate">
+            {storeConfig.qrisCode}
+          </p>
+        </div>
       )}
 
-      <p className="text-[10.5px] text-[#6B5749]">
-        {caption || 'Pindai QRIS di atas untuk melakukan pembayaran sebesar'}{' '}
+      {storeConfig.qrisImage && (
+        <div className="grid grid-cols-2 gap-2 max-w-xs mx-auto pt-0.5">
+          <button
+            type="button"
+            onClick={handleDownloadQris}
+            className="py-2 px-3 rounded-xl bg-[#4A2810] hover:bg-[#341A08] text-white text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+          >
+            {isQrisDownloaded ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[#A7F3D0]" />
+                <span>QRIS Terunduh</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-3.5 h-3.5" />
+                <span>Download QRIS</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setQrisModalAmount(amountToPay);
+            }}
+            className="py-2 px-3 rounded-xl bg-white hover:bg-[#FAF5EE] border border-[#E8DACB] text-[#4A2810] text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>Pindai QRIS</span>
+          </button>
+        </div>
+      )}
+
+      <p className="text-[10.5px] text-[#6B5749] leading-relaxed">
+        {caption || 'Pindai langsung atau Download QRIS di atas sebelum konfirmasi WhatsApp untuk pembayaran sebesar'}{' '}
         <span className="font-price font-bold text-[#3D2314]">{formatIDR(amountToPay)}</span>.
       </p>
     </div>
   );
+
+  const renderQrisZoomModal = () => {
+    if (qrisModalAmount === null || !storeConfig.qrisImage) return null;
+    return (
+      <div
+        onClick={() => setQrisModalAmount(null)}
+        className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl border border-[#E8DACB] space-y-4 text-center"
+        >
+          <div className="flex items-center justify-between">
+            <div className="text-left">
+              <h4 className="font-serif font-bold text-sm text-[#3D2314]">
+                Pindai QRIS Pembayaran
+              </h4>
+              <p className="text-[11px] text-[#8C7A6B]">
+                Bintang Cake &amp; Cookies
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQrisModalAmount(null)}
+              className="p-1.5 rounded-full bg-[#FAF5EE] text-[#4A2810] hover:bg-[#EFE5D9] cursor-pointer"
+              aria-label="Tutup tampilan QRIS"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-3 bg-[#FAF5EE] rounded-2xl border border-[#E8DACB]">
+            <img
+              src={storeConfig.qrisImage}
+              alt="QRIS Bintang Cake & Cookies"
+              className="w-full max-w-[260px] h-auto object-contain mx-auto rounded-xl bg-white p-2"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-[11px] text-[#8C7A6B] block">Nominal Pembayaran:</span>
+            <span className="font-price font-bold text-lg text-[#4A2810]">
+              {formatIDR(qrisModalAmount)}
+            </span>
+            {storeConfig.qrisCode && (
+              <p className="text-[10.5px] font-mono text-[#5C4534] break-all pt-1">
+                {storeConfig.qrisCode}
+              </p>
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadQris}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-[#4A2810] hover:bg-[#341A08] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {isQrisDownloaded ? (
+                <>
+                  <Check className="w-4 h-4 text-[#A7F3D0]" />
+                  <span>QRIS Terunduh</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" />
+                  <span>Download Kode QRIS</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setQrisModalAmount(null)}
+              className="py-2.5 px-4 rounded-xl bg-[#F5EFE6] hover:bg-[#EFE5D9] text-[#4A2810] text-xs font-bold cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const renderBankBox = (amountToPay: number, caption?: string) => (
     <div className="space-y-2 text-xs text-left">
@@ -313,6 +480,7 @@ export const KeranjangPage: React.FC = () => {
     );
 
     return (
+      <>
       <div className="py-10 px-4 text-center space-y-5 animate-fade-in">
         <div className="w-20 h-20 rounded-full bg-[#E3EFE3] text-[#2C6E49] flex items-center justify-center mx-auto shadow-sm">
           <CheckCircle2 className="w-10 h-10" />
@@ -465,6 +633,8 @@ export const KeranjangPage: React.FC = () => {
           </button>
         </div>
       </div>
+      {renderQrisZoomModal()}
+      </>
     );
   }
 
@@ -491,6 +661,7 @@ export const KeranjangPage: React.FC = () => {
   }
 
   return (
+    <>
     <div className="space-y-5 pb-8">
       {/* 1. Header Banner */}
       <section className="p-4 rounded-3xl bg-gradient-to-br from-[#FFFDF9] to-[#FBF3E8] border border-[#EBDCCF] shadow-sm">
@@ -1058,5 +1229,7 @@ export const KeranjangPage: React.FC = () => {
         </button>
       </div>
     </div>
+    {renderQrisZoomModal()}
+    </>
   );
 };
