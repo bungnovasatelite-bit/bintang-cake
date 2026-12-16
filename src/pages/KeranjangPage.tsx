@@ -120,8 +120,19 @@ export const KeranjangPage: React.FC = () => {
     }
   }, [pickedDate, pickedTimeSlot]);
 
-  const handleCopyAccount = (text: string) => {
-    navigator.clipboard.writeText(text);
+  const handleCopyAccount = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2500);
   };
@@ -403,45 +414,57 @@ export const KeranjangPage: React.FC = () => {
     );
   };
 
-  const renderBankBox = (amountToPay: number, caption?: string) => (
-    <div className="space-y-2 text-xs text-left">
-      <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <span className="text-[10px] text-[#8C7A6B] block">Bank Tujuan:</span>
-          <span className="font-bold text-[#3D2314]">{storeConfig.bankName || 'BRI (Bank Rakyat Indonesia)'}</span>
-          <span className="block font-mono text-xs text-[#4A2810] font-semibold mt-0.5 break-all">
-            {storeConfig.bankAccount || '062901777777536 a/n Inneke Sulistyanti'}
-          </span>
+  const renderBankBox = (amountToPay: number, caption?: string) => {
+    const bankNameText = storeConfig.bankName || 'BRI (Bank Rakyat Indonesia)';
+    const bankAccountText = storeConfig.bankAccount || '062901777777536 a/n Inneke Sulistyanti';
+    const fullBankCopyText = `${bankNameText} - ${bankAccountText}`;
+
+    return (
+      <div className="space-y-2 text-xs text-left">
+        <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[10px] text-[#8C7A6B] block">Bank Tujuan:</span>
+            <span className="font-bold text-[#3D2314]">{bankNameText}</span>
+            <span className="block font-mono text-xs text-[#4A2810] font-semibold mt-0.5 break-all">
+              {bankAccountText}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleCopyAccount(fullBankCopyText);
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-[10.5px] font-bold text-[#4A2810] hover:bg-[#F3E8DA] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+          >
+            {isCopied ? (
+              <>
+                <Check className="w-3 h-3 text-[#2C6E49]" />
+                <span className="text-[#2C6E49]">Tersalin</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                <span>Salin</span>
+              </>
+            )}
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            handleCopyAccount(storeConfig.bankAccount || '062901777777536 a/n Inneke Sulistyanti');
-          }}
-          className="px-2.5 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-[10.5px] font-bold text-[#4A2810] hover:bg-[#F3E8DA] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-        >
-          {isCopied ? (
-            <>
-              <Check className="w-3 h-3 text-[#2C6E49]" />
-              <span className="text-[#2C6E49]">Tersalin</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3 h-3" />
-              <span>Salin</span>
-            </>
-          )}
-        </button>
-      </div>
+        {isCopied && (
+          <p className="text-[10px] font-semibold text-[#2C6E49] bg-[#E3EFE3] px-2.5 py-1 rounded-lg text-center">
+            Disalin: {fullBankCopyText}
+          </p>
+        )}
 
-      <p className="text-[10.5px] text-[#6B5749] text-center">
-        {caption || 'Silakan transfer sesuai nominal'}{' '}
-        <span className="font-price font-bold text-[#3D2314]">{formatIDR(amountToPay)}</span>.
-      </p>
-    </div>
-  );
+        <p className="text-[10.5px] text-[#6B5749] text-center">
+          {caption || 'Silakan transfer sesuai nominal'}{' '}
+          <span className="font-price font-bold text-[#3D2314]">{formatIDR(amountToPay)}</span>.
+        </p>
+      </div>
+    );
+  };
 
   // Jika pesanan telah berhasil
   if (orderSuccessMsg) {
