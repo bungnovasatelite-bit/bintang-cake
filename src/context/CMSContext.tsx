@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import { Product, HeroSlide } from '../types';
 import { INITIAL_PRODUCTS } from '../data/mockData';
 import {
@@ -194,25 +194,8 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   fontWeight: 'normal',
   fontStyle: 'normal',
   fontSizeScale: 'normal',
-  // Ulasan Pelanggan
-  customerReviews: [
-    {
-      id: 'rev-1',
-      name: 'Ibu Ratna Hendrawan',
-      comment: 'Lidah Kucing dan Nastarnya luar biasa renyah dan harum mentega Wijsman asli! Keluarga besar di rumah suka sekali, kemasan toplesnya juga sangat rapi dan eksklusif.',
-      rating: 5,
-      favoriteProduct: 'Lidah Kucing & Nastar Wijsman',
-      date: '10 Nov 2026'
-    },
-    {
-      id: 'rev-2',
-      name: 'Bapak Hendra Wijaya',
-      comment: 'Pesan cake custom untuk ulang tahun istri, dekorasinya sangat cantik dan cakenya lembut tidak bikin eneg. Pelayanan via WhatsApp sangat ramah dan responsif!',
-      rating: 5,
-      favoriteProduct: 'Vanilla Cheese Cake',
-      date: '08 Nov 2026'
-    }
-  ],
+  // Ulasan Pelanggan (dimulai kosong, diisi ulasan asli pelanggan)
+  customerReviews: [],
   // Pengaturan Gambar Kemasan Default (Bersih tanpa bawaan Unsplash)
   packagingImages: {
     minipack: '',
@@ -249,7 +232,7 @@ interface CMSContextType {
   addProduct: (product: Omit<Product, 'id'>) => Promise<void>;
   updateProduct: (id: string, product: Partial<Product>) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
-  addCustomerReview: (review: Omit<CustomerReview, 'id' | 'date'>) => Promise<void>;
+  addCustomerReview: (review: Omit<CustomerReview, 'id' | 'date'>) => Promise<CustomerReview>;
   deleteCustomerReview: (id: string) => Promise<void>;
   syncAllToCloud: () => Promise<void>;
   resetToDefault: () => void;
@@ -315,6 +298,33 @@ function autoMigratePackagingImages(
   return { products: productsList, storeConfig: config };
 }
 
+const REVIEWS_SYNC_KEY = 'bintang_customer_reviews_sync';
+
+function readLocalReviewsSync(): { reviews: CustomerReview[]; updatedAt: number } | null {
+  try {
+    const raw = localStorage.getItem(REVIEWS_SYNC_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.reviews)) {
+      return {
+        reviews: parsed.reviews,
+        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+      };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function writeLocalReviewsSync(reviews: CustomerReview[]) {
+  try {
+    localStorage.setItem(REVIEWS_SYNC_KEY, JSON.stringify({ reviews, updatedAt: Date.now() }));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
     return localStorage.getItem('bintang_cms_admin') === 'true';
@@ -358,6 +368,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const cleanHeroImg = (parsed.heroImage && !parsed.heroImage.includes('unsplash.com')) ? parsed.heroImage : '';
         const cleanQris = (parsed.qrisImage && !parsed.qrisImage.includes('unsplash.com')) ? parsed.qrisImage : '';
         const isLegacyDummyBank = parsed.bankAccount?.includes('8210-9876-5432');
+        const localReviewsSync = readLocalReviewsSync();
         rawConfig = {
           ...DEFAULT_STORE_CONFIG,
           ...parsed,
@@ -368,9 +379,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           heroSlides: ensure5HeroSlides(parsed.heroSlides, cleanHeroImg),
           boutiqueStatus: parsed.boutiqueStatus?.replace(/butik/gi, 'Toko') || DEFAULT_STORE_CONFIG.boutiqueStatus,
           packagingImages: cleanPackaging,
+          customerReviews: localReviewsSync ? localReviewsSync.reviews : (Array.isArray(parsed.customerReviews) ? parsed.customerReviews : []),
         };
       } catch (e) {
         console.error(e);
+      }
+    } else {
+      const localReviewsSync = readLocalReviewsSync();
+      if (localReviewsSync) {
+        rawConfig = { ...DEFAULT_STORE_CONFIG, customerReviews: localReviewsSync.reviews };
       }
     }
 
@@ -412,6 +429,21 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [storeConfig, setStoreConfig] = useState<StoreConfig>(initialData.storeConfig);
   const [products, setProducts] = useState<Product[]>(initialData.products);
+  const storeConfigRef = useRef<StoreConfig>(initialData.storeConfig);
+  const productsRef = useRef<Product[]>(initialData.products);
+  const ordersRef = useRef<OrderRecord[]>([]);
+
+  useEffect(() => {
+    storeConfigRef.current = storeConfig;
+  }, [storeConfig]);
+
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
 
   // Muat pesanan saat CMS dibuka atau saat login
   const refreshOrders = async () => {
@@ -431,10 +463,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let isMounted = true;
 
     async function loadCloudData() {
+      let cloudUpdatedAt = 0;
+      const localReviewsSync = readLocalReviewsSync();
+
       try {
         // 1. Ambil data termutakhir dari Cloud Store (GitHub Cloud JSON)
         const cloudData = await fetchCloudStoreData();
         if (cloudData && cloudData.products && cloudData.products.length > 0) {
+          cloudUpdatedAt = cloudData.updatedAt ? Date.parse(cloudData.updatedAt) || 0 : 0;
           if (isMounted) {
             const cleanPackaging: Record<string, string> = {};
             if (cloudData.storeConfig?.packagingImages) {
@@ -449,6 +485,12 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const cleanQris = (cloudData.storeConfig?.qrisImage && !cloudData.storeConfig.qrisImage.includes('unsplash.com')) 
               ? cloudData.storeConfig.qrisImage : '';
 
+            // Pertahankan perubahan ulasan lokal terbaru jika cache CDN cloud belum mengejar timestamp lokal
+            const resolvedReviews =
+              localReviewsSync && localReviewsSync.updatedAt > cloudUpdatedAt
+                ? localReviewsSync.reviews
+                : (Array.isArray(cloudData.storeConfig?.customerReviews) ? cloudData.storeConfig.customerReviews : []);
+
             const rawConfig = {
               ...DEFAULT_STORE_CONFIG,
               ...cloudData.storeConfig,
@@ -456,6 +498,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               qrisImage: cleanQris,
               packagingImages: cleanPackaging,
               heroSlides: ensure5HeroSlides(cloudData.storeConfig?.heroSlides, cleanHeroImg),
+              customerReviews: resolvedReviews,
             };
             const migrated = autoMigratePackagingImages(cloudData.products, rawConfig);
             setProducts(migrated.products);
@@ -477,12 +520,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const { data: storeData } = await supabase
             .from('store_settings')
-            .select('config')
+            .select('config, updated_at')
             .eq('id', 'bintang_store')
             .single();
 
           if (storeData && storeData.config && isMounted) {
             const incoming = storeData.config as Partial<StoreConfig>;
+            const sbUpdatedAt = storeData.updated_at ? Date.parse(storeData.updated_at) || 0 : 0;
+            const latestKnownAt = Math.max(cloudUpdatedAt, localReviewsSync?.updatedAt || 0);
+
             setStoreConfig((prev) => ({
               ...prev,
               ...incoming,
@@ -499,6 +545,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   : prev.heroSlides,
                 incoming.heroImage && !incoming.heroImage.includes('unsplash.com') ? incoming.heroImage : prev.heroImage
               ),
+              customerReviews:
+                Array.isArray(incoming.customerReviews) && sbUpdatedAt > latestKnownAt
+                  ? incoming.customerReviews
+                  : prev.customerReviews,
             }));
           }
 
@@ -586,41 +636,50 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem('bintang_cms_admin');
   };
 
-  // Simpan Store Config lokal DAN ke Cloud (Langsung sinkron ke seluruh HP/laptop pembeli)
-  const updateStoreConfig = async (config: Partial<StoreConfig>) => {
-    setIsSyncing(true);
-    const next = { ...storeConfig, ...config };
-    setStoreConfig(next);
-    
+  // Helper sinkronisasi config secara aman (tanpa memblokir UI ulasan)
+  const persistStoreConfig = async (next: StoreConfig, showNotice = true) => {
+    storeConfigRef.current = next;
     try {
       localStorage.setItem('bintang_store_config', JSON.stringify(next));
     } catch (e) {
       console.warn('LocalStorage error:', e);
     }
 
-    // 1. Simpan ke Cloud Data Store (Semua perangkat melihat ini)
-    await pushCloudStoreData({
-      storeConfig: next,
-      products,
-      orders,
-    });
+    const syncTasks: Promise<any>[] = [
+      pushCloudStoreData({
+        storeConfig: next,
+        products: productsRef.current,
+        orders: ordersRef.current,
+      }),
+    ];
 
-    // 2. Simpan juga ke Supabase jika aktif
     if (isSupabaseConfigured()) {
-      try {
-        await supabase.from('store_settings').upsert({
-          id: 'bintang_store',
-          config: next,
-          updated_at: new Date().toISOString()
-        });
-      } catch (e) {
-        console.warn('Supabase store_settings info:', e);
-      }
+      syncTasks.push(
+        Promise.resolve(
+          supabase.from('store_settings').upsert({
+            id: 'bintang_store',
+            config: next,
+            updated_at: new Date().toISOString()
+          })
+        ).catch((e) => console.warn('Supabase store_settings info:', e))
+      );
     }
 
+    await Promise.allSettled(syncTasks);
+
+    if (showNotice) {
+      setSyncNotice('Pengaturan toko tersimpan & tersinkronisasi ke seluruh perangkat!');
+      setTimeout(() => setSyncNotice(null), 3500);
+    }
+  };
+
+  // Simpan Store Config lokal DAN ke Cloud (Langsung sinkron ke seluruh HP/laptop pembeli)
+  const updateStoreConfig = async (config: Partial<StoreConfig>) => {
+    setIsSyncing(true);
+    const next = { ...storeConfigRef.current, ...config };
+    setStoreConfig(next);
+    await persistStoreConfig(next, true);
     setIsSyncing(false);
-    setSyncNotice('Pengaturan toko tersimpan & tersinkronisasi ke seluruh perangkat!');
-    setTimeout(() => setSyncNotice(null), 3500);
   };
 
   const addProduct = async (productData: Omit<Product, 'id'>) => {
@@ -787,24 +846,41 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await reorderProducts(newProducts);
   };
 
-  // Ulasan Pelanggan (Cerita Pelanggan)
-  const addCustomerReview = async (reviewData: Omit<CustomerReview, 'id' | 'date'>) => {
+  // Ulasan Pelanggan (Cerita Pelanggan) — respons instan di UI & sinkronisasi ke penyimpanan lokal + cloud
+  const addCustomerReview = async (reviewData: Omit<CustomerReview, 'id' | 'date'>): Promise<CustomerReview> => {
     const newRev: CustomerReview = {
       ...reviewData,
-      id: `rev-${Date.now()}`,
+      id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       date: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
     };
-    const updatedReviews = [newRev, ...(storeConfig.customerReviews || [])];
-    await updateStoreConfig({ customerReviews: updatedReviews });
+
+    const current = storeConfigRef.current;
+    const updatedReviews = [newRev, ...(current.customerReviews || [])];
+    const nextConfig: StoreConfig = { ...current, customerReviews: updatedReviews };
+
+    storeConfigRef.current = nextConfig;
+    setStoreConfig(nextConfig);
+    writeLocalReviewsSync(updatedReviews);
     setSyncNotice('Terima kasih! Ulasan & pesan Anda berhasil dikirim.');
     setTimeout(() => setSyncNotice(null), 3500);
+
+    // Sinkronisasi ke cloud & Supabase di latar belakang agar tidak menahan formulir
+    void persistStoreConfig(nextConfig, false);
+    return newRev;
   };
 
   const deleteCustomerReview = async (reviewId: string) => {
-    const updatedReviews = (storeConfig.customerReviews || []).filter(r => r.id !== reviewId);
-    await updateStoreConfig({ customerReviews: updatedReviews });
-    setSyncNotice('Ulasan berhasil dihapus.');
+    const current = storeConfigRef.current;
+    const updatedReviews = (current.customerReviews || []).filter(r => r.id !== reviewId);
+    const nextConfig: StoreConfig = { ...current, customerReviews: updatedReviews };
+
+    storeConfigRef.current = nextConfig;
+    setStoreConfig(nextConfig);
+    writeLocalReviewsSync(updatedReviews);
+    setSyncNotice('Pesan ulasan berhasil dihapus.');
     setTimeout(() => setSyncNotice(null), 3000);
+
+    void persistStoreConfig(nextConfig, false);
   };
 
   // Tombol 1-Klik Sinkronisasi Manual ke Cloud

@@ -16,16 +16,21 @@ import {
   PlusCircle,
   X,
   Send,
-  Heart
+  Heart,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { useNavigation } from '../context/NavigationContext';
 import { useCMS } from '../context/CMSContext';
 import { ProductCard } from '../components/common/ProductCard';
 import { HeroCarousel } from '../components/home/HeroCarousel';
 
+const MY_REVIEWS_KEY = 'bintang_my_review_ids';
+
 export const BerandaPage: React.FC = () => {
   const { setActiveTab, setSelectedCategory } = useNavigation();
-  const { products, storeConfig, addCustomerReview } = useCMS();
+  const { products, storeConfig, addCustomerReview, deleteCustomerReview, isAdminLoggedIn } = useCMS();
 
   // State untuk Form Ulasan Pelanggan
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
@@ -33,7 +38,18 @@ export const BerandaPage: React.FC = () => {
   const [reviewerProduct, setReviewerProduct] = useState('');
   const [reviewerRating, setReviewerRating] = useState(5);
   const [reviewerComment, setReviewerComment] = useState('');
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [myReviewIds, setMyReviewIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(MY_REVIEWS_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const bestSellers = products.filter((p) => p.badge === 'BEST SELLER').slice(0, 4);
 
@@ -48,35 +64,60 @@ export const BerandaPage: React.FC = () => {
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reviewerName.trim() || !reviewerComment.trim()) return;
+    if (!reviewerName.trim()) {
+      setReviewError('Silakan masukkan nama Anda terlebih dahulu.');
+      return;
+    }
+    if (!reviewerComment.trim()) {
+      setReviewError('Silakan tulis pesan atau ulasan Anda terlebih dahulu.');
+      return;
+    }
 
+    setReviewError(null);
     setIsSubmittingReview(true);
-    await addCustomerReview({
-      name: reviewerName.trim(),
-      comment: reviewerComment.trim(),
-      rating: reviewerRating,
-      favoriteProduct: reviewerProduct.trim() || undefined,
-    });
-    setIsSubmittingReview(false);
-    setIsReviewModalOpen(false);
-    setReviewerName('');
-    setReviewerProduct('');
-    setReviewerComment('');
-    setReviewerRating(5);
+    try {
+      const created = await addCustomerReview({
+        name: reviewerName.trim(),
+        comment: reviewerComment.trim(),
+        rating: reviewerRating,
+        favoriteProduct: reviewerProduct.trim() || undefined,
+      });
+
+      const nextMine = [created.id, ...myReviewIds];
+      setMyReviewIds(nextMine);
+      try {
+        localStorage.setItem(MY_REVIEWS_KEY, JSON.stringify(nextMine));
+      } catch {
+        // Ignore storage errors
+      }
+
+      setIsReviewModalOpen(false);
+      setReviewerName('');
+      setReviewerProduct('');
+      setReviewerComment('');
+      setReviewerRating(5);
+      setReviewNotice('Terima kasih! Pesan Anda berhasil ditambahkan.');
+      setTimeout(() => setReviewNotice(null), 3500);
+    } finally {
+      setIsSubmittingReview(false);
+    }
   };
 
-  const reviews = storeConfig.customerReviews && storeConfig.customerReviews.length > 0
-    ? storeConfig.customerReviews
-    : [
-        {
-          id: 'rev-def-1',
-          name: 'Ibu Ratna Hendrawan',
-          comment: 'Lidah Kucing dan Nastarnya luar biasa renyah dan harum mentega Wijsman asli! Kemasan toplesnya sangat rapi dan eksklusif.',
-          rating: 5,
-          favoriteProduct: 'Lidah Kucing & Nastar Wijsman',
-          date: '10 Nov 2026'
-        }
-      ];
+  const handleDeleteReview = async (id: string) => {
+    await deleteCustomerReview(id);
+    setConfirmDeleteId(null);
+    const nextMine = myReviewIds.filter((item) => item !== id);
+    setMyReviewIds(nextMine);
+    try {
+      localStorage.setItem(MY_REVIEWS_KEY, JSON.stringify(nextMine));
+    } catch {
+      // Ignore storage errors
+    }
+    setReviewNotice('Pesan ulasan berhasil dihapus.');
+    setTimeout(() => setReviewNotice(null), 3000);
+  };
+
+  const reviews = storeConfig.customerReviews || [];
 
   return (
     <div className="space-y-6 pb-6">
@@ -256,7 +297,11 @@ export const BerandaPage: React.FC = () => {
             </div>
 
             <button
-              onClick={() => setIsReviewModalOpen(true)}
+              type="button"
+              onClick={() => {
+                setReviewError(null);
+                setIsReviewModalOpen(true);
+              }}
               className="px-2.5 py-1.5 rounded-xl bg-[#4A2810] hover:bg-[#341A08] text-white text-[10.5px] font-bold flex items-center gap-1 shadow-xs active:scale-95 transition-all cursor-pointer"
             >
               <PlusCircle className="w-3.5 h-3.5" />
@@ -264,63 +309,126 @@ export const BerandaPage: React.FC = () => {
             </button>
           </div>
 
+          {reviewNotice && (
+            <div className="p-2.5 rounded-xl bg-[#E3EFE3] border border-[#C5DEC5] text-[#2C6E49] text-[11px] font-semibold flex items-center gap-1.5 animate-fade-in">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{reviewNotice}</span>
+            </div>
+          )}
+
           {/* Review List */}
-          <div className="space-y-2.5">
-            {reviews.map((rev) => {
-              const initials = rev.name
-                .split(' ')
-                .map((n) => n[0])
-                .slice(0, 2)
-                .join('')
-                .toUpperCase();
+          {reviews.length > 0 ? (
+            <div className="space-y-2.5">
+              {reviews.map((rev) => {
+                const initials = (rev.name || 'P')
+                  .trim()
+                  .split(/\s+/)
+                  .map((n) => n[0])
+                  .slice(0, 2)
+                  .join('')
+                  .toUpperCase() || 'P';
+                const canDelete = isAdminLoggedIn || myReviewIds.includes(rev.id);
+                const isConfirming = confirmDeleteId === rev.id;
 
-              return (
-                <div
-                  key={rev.id}
-                  className="p-3 rounded-2xl bg-white border border-[#E8DACB] space-y-1.5 shadow-2xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
-                      {[...Array(5)].map((_, i) => (
-                        <Star
-                          key={i}
-                          className={`w-3 h-3 ${
-                            i < rev.rating
-                              ? 'text-[#E6A117] fill-[#E6A117]'
-                              : 'text-gray-300'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <span className="text-[9.5px] text-[#8C7A6B]">{rev.date}</span>
-                  </div>
-
-                  <p className="text-xs text-[#5C4534] italic leading-relaxed">
-                    &ldquo;{rev.comment}&rdquo;
-                  </p>
-
-                  <div className="flex items-center justify-between pt-1 border-t border-[#F5EFE6]">
-                    <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-full bg-[#4A2810] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                        {initials}
+                return (
+                  <div
+                    key={rev.id}
+                    className="p-3 rounded-2xl bg-white border border-[#E8DACB] space-y-1.5 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1">
+                        {[...Array(5)].map((_, i) => (
+                          <Star
+                            key={i}
+                            className={`w-3 h-3 ${
+                              i < rev.rating
+                                ? 'text-[#E6A117] fill-[#E6A117]'
+                                : 'text-gray-300'
+                            }`}
+                          />
+                        ))}
                       </div>
-                      <div>
-                        <p className="text-[11px] font-bold text-[#3D2314] leading-none">
-                          {rev.name}
-                        </p>
-                        {rev.favoriteProduct && (
-                          <p className="text-[9.5px] text-[#8B6244] mt-0.5">
-                            {rev.favoriteProduct}
+                      <span className="text-[9.5px] text-[#8C7A6B]">{rev.date}</span>
+                    </div>
+
+                    <p className="text-xs text-[#5C4534] italic leading-relaxed">
+                      &ldquo;{rev.comment}&rdquo;
+                    </p>
+
+                    <div className="flex items-center justify-between pt-1 border-t border-[#F5EFE6] gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-full bg-[#4A2810] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {initials}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold text-[#3D2314] leading-none truncate">
+                            {rev.name}
                           </p>
+                          {rev.favoriteProduct && (
+                            <p className="text-[9.5px] text-[#8B6244] mt-0.5 truncate">
+                              {rev.favoriteProduct}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canDelete ? (
+                          isConfirming ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteReview(rev.id)}
+                                className="px-2 py-0.5 rounded-lg bg-[#A03D2A] text-white text-[10px] font-bold hover:bg-[#843020] cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-0.5 rounded-lg bg-[#F5EFE6] text-[#5C4534] text-[10px] font-semibold hover:bg-[#E8DACB] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(rev.id)}
+                              className="p-1 rounded-lg text-[#8C7A6B] hover:text-[#A03D2A] hover:bg-[#FDECE8] transition-colors cursor-pointer"
+                              title="Hapus pesan"
+                              aria-label={`Hapus pesan dari ${rev.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )
+                        ) : (
+                          <Heart className="w-3.5 h-3.5 text-[#A2442C] fill-[#A2442C]/20" />
                         )}
                       </div>
                     </div>
-                    <Heart className="w-3.5 h-3.5 text-[#A2442C] fill-[#A2442C]/20" />
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-4 rounded-2xl bg-white/80 border border-dashed border-[#D8C5B0] text-center space-y-2">
+              <p className="text-xs text-[#6B5749]">
+                Belum ada pesan atau cerita pelanggan. Jadilah yang pertama membagikan pengalaman Anda!
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewError(null);
+                  setIsReviewModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-[11px] font-bold text-[#4A2810] hover:bg-[#F3E8DA] cursor-pointer"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>Tulis Pesan Pertama</span>
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -343,7 +451,14 @@ export const BerandaPage: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleReviewSubmit} className="space-y-3">
+            <form onSubmit={handleReviewSubmit} noValidate className="space-y-3">
+              {reviewError && (
+                <div className="p-2.5 rounded-xl bg-[#FDECE8] border border-[#F5C7B9] text-[#A03D2A] text-[11px] font-semibold flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{reviewError}</span>
+                </div>
+              )}
+
               <div>
                 <label className="block text-[11px] font-bold text-[#4A2810] mb-1">
                   Nama Anda *
@@ -351,10 +466,12 @@ export const BerandaPage: React.FC = () => {
                 <input
                   type="text"
                   value={reviewerName}
-                  onChange={(e) => setReviewerName(e.target.value)}
+                  onChange={(e) => {
+                    setReviewerName(e.target.value);
+                    if (reviewError) setReviewError(null);
+                  }}
                   placeholder="Contoh: Ibu Rina / Bpk. Rudi"
                   className="w-full px-3 py-2 rounded-xl bg-white border border-[#E8DACB] text-xs font-medium text-[#3D2314] focus:outline-none focus:border-[#4A2810]"
-                  required
                 />
               </div>
 

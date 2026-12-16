@@ -93,6 +93,7 @@ export const CMSModal: React.FC = () => {
 
   // Filter Kategori di CMS (Cake, Cookies, Brownies, Hampers, Lidah Kucing, Custom)
   const [cmsCategoryFilter, setCmsCategoryFilter] = useState<string>('all');
+  const [confirmDeleteReviewId, setConfirmDeleteReviewId] = useState<string | null>(null);
 
   // Product Editor Modal state
   const [isEditingProduct, setIsEditingProduct] = useState(false);
@@ -3289,17 +3290,36 @@ ON CONFLICT (id) DO NOTHING;
                               </div>
                             </div>
 
-                            <button
-                              onClick={() => {
-                                if (confirm(`Hapus ulasan dari "${rev.name}"?`)) {
-                                  deleteCustomerReview(rev.id);
-                                }
-                              }}
-                              className="p-1 rounded text-[#8C7A6B] hover:text-[#A03D2A] cursor-pointer"
-                              title="Hapus Ulasan"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {confirmDeleteReviewId === rev.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    deleteCustomerReview(rev.id);
+                                    setConfirmDeleteReviewId(null);
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-[#A03D2A] text-white text-[10px] font-bold hover:bg-[#843020] cursor-pointer"
+                                >
+                                  Ya, Hapus
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteReviewId(null)}
+                                  className="px-2 py-1 rounded-lg bg-[#F5EFE6] text-[#5C4534] text-[10px] font-semibold hover:bg-[#E8DACB] cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteReviewId(rev.id)}
+                                className="p-1.5 rounded-lg text-[#8C7A6B] hover:text-[#A03D2A] hover:bg-[#FDECE8] cursor-pointer transition-colors"
+                                title="Hapus Ulasan"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-1">
