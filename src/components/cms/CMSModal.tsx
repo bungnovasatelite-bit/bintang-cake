@@ -187,7 +187,9 @@ export const CMSModal: React.FC = () => {
   const [boutiqueStatus, setBoutiqueStatus] = useState(storeConfig.boutiqueStatus ? storeConfig.boutiqueStatus.replace(/butik/gi, 'Toko') : 'Toko Buka • Melayani Pesanan');
   const [boutiqueHours, setBoutiqueHours] = useState(storeConfig.boutiqueHours || '09:00 - 20:00 WITA');
   const [boutiqueHoursWeekend, setBoutiqueHoursWeekend] = useState(storeConfig.boutiqueHoursWeekend || '10:00 - 18:00 WITA');
-  const [boutiqueAddress, setBoutiqueAddress] = useState(storeConfig.boutiqueAddress || 'Jl. Cikini Raya No. 42, Menteng, Jakarta Pusat');
+  const [boutiqueAddress, setBoutiqueAddress] = useState(storeConfig.boutiqueAddress || 'Jl. KH.Wahid Hasyim 2 GG.Sungai 1 RT.11 No.83');
+  const [storeLatInput, setStoreLatInput] = useState(storeConfig.storeLatitude != null ? String(storeConfig.storeLatitude) : '');
+  const [storeLngInput, setStoreLngInput] = useState(storeConfig.storeLongitude != null ? String(storeConfig.storeLongitude) : '');
   const [whatsappNumber, setWhatsappNumber] = useState(storeConfig.whatsappNumber || '0821-5873-9760');
 
   // Payment settings state (QRIS & Bank)
@@ -315,7 +317,9 @@ ON CONFLICT (id) DO NOTHING;
       setBoutiqueStatus(storeConfig.boutiqueStatus ? storeConfig.boutiqueStatus.replace(/butik/gi, 'Toko') : 'Toko Buka • Melayani Pesanan');
       setBoutiqueHours(storeConfig.boutiqueHours || '09:00 - 20:00 WITA');
       setBoutiqueHoursWeekend(storeConfig.boutiqueHoursWeekend || '10:00 - 18:00 WITA');
-      setBoutiqueAddress(storeConfig.boutiqueAddress || 'Jl. Cikini Raya No. 42, Menteng, Jakarta Pusat');
+      setBoutiqueAddress(storeConfig.boutiqueAddress || 'Jl. KH.Wahid Hasyim 2 GG.Sungai 1 RT.11 No.83');
+      setStoreLatInput(storeConfig.storeLatitude != null ? String(storeConfig.storeLatitude) : '');
+      setStoreLngInput(storeConfig.storeLongitude != null ? String(storeConfig.storeLongitude) : '');
       setWhatsappNumber(storeConfig.whatsappNumber || '0821-5873-9760');
       setQrisImage(storeConfig.qrisImage || '');
       setQrisCode(storeConfig.qrisCode || '');
@@ -783,6 +787,8 @@ ON CONFLICT (id) DO NOTHING;
 
   const handleSaveBoutique = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedLat = storeLatInput.trim() !== '' && !Number.isNaN(Number(storeLatInput)) ? Number(storeLatInput) : undefined;
+    const parsedLng = storeLngInput.trim() !== '' && !Number.isNaN(Number(storeLngInput)) ? Number(storeLngInput) : undefined;
     await updateStoreConfig({
       boutiqueTitle,
       boutiqueSubtitle,
@@ -790,6 +796,8 @@ ON CONFLICT (id) DO NOTHING;
       boutiqueHours,
       boutiqueHoursWeekend,
       boutiqueAddress,
+      storeLatitude: parsedLat,
+      storeLongitude: parsedLng,
       whatsappNumber,
     });
   };
@@ -2863,9 +2871,46 @@ ON CONFLICT (id) DO NOTHING;
                         rows={2}
                         value={boutiqueAddress}
                         onChange={(e) => setBoutiqueAddress(e.target.value)}
-                        placeholder="Jl. Cikini Raya No. 42, Menteng, Jakarta Pusat"
+                        placeholder="Jl. KH.Wahid Hasyim 2 GG.Sungai 1 RT.11 No.83"
                         className="w-full px-3 py-2 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-xs text-[#3D2314] focus:outline-none resize-none"
                       />
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-[#FAF5EE] border border-[#E8DACB] space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-bold text-[#4A2810]">
+                          Koordinat GPS Toko (Opsional untuk Ongkir/km)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!navigator.geolocation) return;
+                            navigator.geolocation.getCurrentPosition((pos) => {
+                              setStoreLatInput(pos.coords.latitude.toFixed(6));
+                              setStoreLngInput(pos.coords.longitude.toFixed(6));
+                            });
+                          }}
+                          className="px-2 py-1 rounded-lg bg-[#4A2810] text-white text-[10px] font-bold hover:bg-[#341A08] cursor-pointer"
+                        >
+                          Ambil GPS Saat Ini
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={storeLatInput}
+                          onChange={(e) => setStoreLatInput(e.target.value)}
+                          placeholder="Latitude (mis. -0.4537)"
+                          className="px-2.5 py-1.5 rounded-xl bg-white border border-[#E8DACB] text-[11px] font-mono text-[#3D2314] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={storeLngInput}
+                          onChange={(e) => setStoreLngInput(e.target.value)}
+                          placeholder="Longitude (mis. 117.1531)"
+                          className="px-2.5 py-1.5 rounded-xl bg-white border border-[#E8DACB] text-[11px] font-mono text-[#3D2314] focus:outline-none"
+                        />
+                      </div>
                     </div>
 
                     <div>

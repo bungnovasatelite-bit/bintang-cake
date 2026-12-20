@@ -47,6 +47,8 @@ export interface StoreConfig {
   boutiqueSubtitle: string;
   boutiqueStatus: string;
   boutiqueAddress: string;
+  storeLatitude?: number;
+  storeLongitude?: number;
   boutiqueHours: string;
   boutiqueHoursWeekend: string;
   whatsappNumber: string;

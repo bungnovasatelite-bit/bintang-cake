@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Trash2,
@@ -24,11 +24,24 @@ import {
   Download,
   Maximize2,
   X,
+  MapPin,
+  Navigation,
+  ExternalLink,
 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useNavigation } from '../context/NavigationContext';
 import { useCMS } from '../context/CMSContext';
 import { pushOrderToSupabase } from '../lib/database';
+import {
+  SHIPPING_RATE_PER_KM,
+  FREE_SHIPPING_DISTANCE_KM,
+  Coordinates,
+  calculateCourierShipping,
+  buildGoogleMapsDirectionUrl,
+  geocodeIndonesianAddress,
+  fetchDrivingDistanceKm,
+  extractCityHintFromDisplay,
+} from '../utils/shippingCalculator';
 
 export const KeranjangPage: React.FC = () => {
   const { items, updateQuantity, removeFromCart, subtotal, totalItems, clearCart } = useCart();
@@ -52,8 +65,16 @@ export const KeranjangPage: React.FC = () => {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
 
-  // Alamat pengantaran khusus pengiriman kurir
+  // Alamat pengantaran & kalkulator jarak ongkir (kurir pengiriman)
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [distanceInput, setDistanceInput] = useState('');
+  const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
+  const [distanceStatus, setDistanceStatus] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+  } | null>(null);
+  const isManualDistanceRef = useRef(false);
+  const storeCoordsCacheRef = useRef<{ address: string; coords: Coordinates } | null>(null);
 
   // Jadwal pengantaran / pengambilan yang dapat diisi langsung oleh customer
   const getLocalTodayStr = () => {
@@ -75,6 +96,9 @@ export const KeranjangPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orderSuccessMsg, setOrderSuccessMsg] = useState<{ id: string; msg: string } | null>(null);
   const [lastOrderedItems, setLastOrderedItems] = useState<typeof items>([]);
+  const [lastItemsSubtotal, setLastItemsSubtotal] = useState(0);
+  const [lastShippingFee, setLastShippingFee] = useState(0);
+  const [lastDistanceKm, setLastDistanceKm] = useState<number | null>(null);
   const [lastScheduleTime, setLastScheduleTime] = useState('');
   const [lastPaymentMethod, setLastPaymentMethod] = useState<'qris' | 'transfer' | 'cod'>('qris');
   const [lastCodCustomerType, setLastCodCustomerType] = useState<'new' | 'existing'>('new');
@@ -82,7 +106,160 @@ export const KeranjangPage: React.FC = () => {
   const [isQrisDownloaded, setIsQrisDownloaded] = useState(false);
   const [qrisModalAmount, setQrisModalAmount] = useState<number | null>(null);
 
-  const grandTotal = subtotal;
+  // Perhitungan ongkos kirim kurir (Rp 3.000/km, Free Ongkir <= 5 km)
+  const storeOriginAddress =
+    storeConfig.boutiqueAddress?.trim() || 'Jl. KH.Wahid Hasyim 2 GG.Sungai 1 RT.11 No.83';
+  const normalizedDistanceStr = distanceInput.replace(',', '.').trim();
+  const parsedDistanceKm =
+    normalizedDistanceStr !== '' && !Number.isNaN(Number(normalizedDistanceStr))
+      ? Math.max(0, Number(normalizedDistanceStr))
+      : null;
+  const shippingCalc =
+    deliveryMode === 'courier'
+      ? calculateCourierShipping(parsedDistanceKm)
+      : calculateCourierShipping(0);
+  const shippingFee = deliveryMode === 'courier' ? shippingCalc.shippingFee : 0;
+  const grandTotal = subtotal + shippingFee;
+
+  const resolveStoreCoords = async (): Promise<Coordinates | null> => {
+    if (
+      typeof storeConfig.storeLatitude === 'number' &&
+      typeof storeConfig.storeLongitude === 'number'
+    ) {
+      return { lat: storeConfig.storeLatitude, lon: storeConfig.storeLongitude };
+    }
+    if (
+      storeCoordsCacheRef.current &&
+      storeCoordsCacheRef.current.address === storeOriginAddress
+    ) {
+      return storeCoordsCacheRef.current.coords;
+    }
+    const found = await geocodeIndonesianAddress(storeOriginAddress);
+    if (found) {
+      storeCoordsCacheRef.current = { address: storeOriginAddress, coords: found };
+    }
+    return found;
+  };
+
+  const calculateDistanceFromAddress = async (overrideAddress?: string) => {
+    const destText = (overrideAddress ?? deliveryAddress).trim();
+    if (destText.length < 5) {
+      setDistanceStatus({
+        type: 'error',
+        text: 'Masukkan alamat pengantaran yang lengkap terlebih dahulu.',
+      });
+      return;
+    }
+
+    setIsCalculatingDistance(true);
+    setDistanceStatus({
+      type: 'info',
+      text: 'Menghitung jarak dari alamat Bintang Cake & Cookies...',
+    });
+
+    try {
+      const originCoords = await resolveStoreCoords();
+      if (!originCoords) {
+        setDistanceStatus({
+          type: 'error',
+          text: 'Titik lokasi toko belum terjangkau otomatis. Klik "Buka Google Maps" lalu isi angka jarak (km).',
+        });
+        return;
+      }
+
+      const cityHint = extractCityHintFromDisplay(originCoords.displayName);
+      const destCoords = await geocodeIndonesianAddress(destText, cityHint);
+      if (!destCoords) {
+        setDistanceStatus({
+          type: 'info',
+          text: 'Nama gang/alamat spesifik belum ditemukan otomatis di peta. Gunakan tombol "GPS Saya" atau cek jarak di "Buka Google Maps", lalu ketik jarak (km).',
+        });
+        return;
+      }
+
+      const { distanceKm, source } = await fetchDrivingDistanceKm(originCoords, destCoords);
+      isManualDistanceRef.current = false;
+      setDistanceInput(String(distanceKm));
+      setValidationError(null);
+      setDistanceStatus({
+        type: 'success',
+        text:
+          source === 'route'
+            ? `Jarak rute jalan terdeteksi otomatis: ${distanceKm} km.`
+            : `Perkiraan jarak terdeteksi: ${distanceKm} km. Anda dapat menyesuaikan angka km sesuai Google Maps.`,
+      });
+    } finally {
+      setIsCalculatingDistance(false);
+    }
+  };
+
+  const calculateDistanceFromGps = async () => {
+    if (!navigator.geolocation) {
+      setDistanceStatus({
+        type: 'error',
+        text: 'Perangkat Anda tidak mendukung deteksi GPS browser.',
+      });
+      return;
+    }
+
+    setIsCalculatingDistance(true);
+    setDistanceStatus({
+      type: 'info',
+      text: 'Mengambil koordinat GPS lokasi Anda...',
+    });
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const originCoords = await resolveStoreCoords();
+          if (!originCoords) {
+            setDistanceStatus({
+              type: 'error',
+              text: 'Titik alamat toko belum terjangkau otomatis. Silakan cek di Google Maps dan isi km.',
+            });
+            setIsCalculatingDistance(false);
+            return;
+          }
+          const destCoords: Coordinates = {
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+          };
+          const { distanceKm } = await fetchDrivingDistanceKm(originCoords, destCoords);
+          isManualDistanceRef.current = false;
+          setDistanceInput(String(distanceKm));
+          setValidationError(null);
+          setDistanceStatus({
+            type: 'success',
+            text: `Jarak dari GPS Anda ke toko terdeteksi: ${distanceKm} km.`,
+          });
+        } finally {
+          setIsCalculatingDistance(false);
+        }
+      },
+      () => {
+        setIsCalculatingDistance(false);
+        setDistanceStatus({
+          type: 'error',
+          text: 'Izin lokasi GPS ditolak/gagal. Silakan cek jarak di Google Maps lalu masukkan km.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  // Hitung jarak otomatis saat alamat pengantaran selesai diketik (debounce)
+  useEffect(() => {
+    if (deliveryMode !== 'courier') return;
+    if (isManualDistanceRef.current) return;
+    const trimmed = deliveryAddress.trim();
+    if (trimmed.length < 8) return;
+
+    const timer = setTimeout(() => {
+      void calculateDistanceFromAddress(trimmed);
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [deliveryAddress, deliveryMode]);
 
   const formatDateIndo = (dateStr: string) => {
     if (!dateStr) return '';
@@ -186,6 +363,10 @@ export const KeranjangPage: React.FC = () => {
       setValidationError('Silakan masukkan Alamat Lengkap Pengantaran.');
       return;
     }
+    if (deliveryMode === 'courier' && (parsedDistanceKm === null || parsedDistanceKm < 0)) {
+      setValidationError('Silakan hitung jarak otomatis atau masukkan jarak pengantaran (km) dari Bintang Cake & Cookies ke alamat Anda.');
+      return;
+    }
     if (!pickedDate) {
       setValidationError('Silakan pilih Tanggal Pengambilan / Pengantaran terlebih dahulu.');
       return;
@@ -201,6 +382,17 @@ export const KeranjangPage: React.FC = () => {
     const finalSchedule = scheduleTime || `${formatDateIndo(pickedDate)} • ${pickedTimeSlot}`;
     const paymentLabel = getPaymentLabel(paymentMethod, codCustomerType);
     const dpAmount = paymentMethod === 'cod' && codCustomerType === 'new' ? Math.ceil(grandTotal * 0.5) : 0;
+    const noteParts: string[] = [];
+    if (deliveryMode === 'courier' && shippingCalc.isCalculated) {
+      noteParts.push(
+        shippingCalc.isFree
+          ? `Ongkir Kurir (${shippingCalc.rawDistanceKm} km): FREE ONGKIR (Promo <= ${FREE_SHIPPING_DISTANCE_KM} km)`
+          : `Ongkir Kurir (${shippingCalc.rawDistanceKm} km, +${shippingCalc.extraKm} km setelah ${FREE_SHIPPING_DISTANCE_KM} km): ${formatIDR(shippingFee)}`
+      );
+    }
+    if (dpAmount > 0) {
+      noteParts.push(`COD Pelanggan Baru: Wajib DP 50% (${formatIDR(dpAmount)})`);
+    }
 
     try {
       const res = await pushOrderToSupabase({
@@ -213,7 +405,7 @@ export const KeranjangPage: React.FC = () => {
         discount: 0,
         totalAmount: grandTotal,
         paymentMethod: paymentLabel,
-        notes: dpAmount > 0 ? `COD Pelanggan Baru: Wajib DP 50% (${formatIDR(dpAmount)})` : undefined,
+        notes: noteParts.length > 0 ? noteParts.join(' | ') : undefined,
         items: items.map(item => ({
           productId: item.productId,
           productName: item.name,
@@ -225,6 +417,9 @@ export const KeranjangPage: React.FC = () => {
       });
 
       setLastOrderedItems([...items]);
+      setLastItemsSubtotal(subtotal);
+      setLastShippingFee(shippingFee);
+      setLastDistanceKm(deliveryMode === 'courier' ? shippingCalc.rawDistanceKm : null);
       setLastScheduleTime(finalSchedule);
       setLastPaymentMethod(paymentMethod);
       setLastCodCustomerType(codCustomerType);
@@ -474,7 +669,10 @@ export const KeranjangPage: React.FC = () => {
       ? lastOrderedItems.map(it => `• ${it.quantity}x ${it.name} [${it.selectedSize || it.packageType}] - ${formatIDR(it.price * it.quantity)}`).join('\n')
       : 'Pesanan Aneka Kue Bintang Cake and Cookies';
 
-    const lastOrderedTotal = lastOrderedItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
+    const itemsTotal = lastOrderedItems.length > 0
+      ? lastOrderedItems.reduce((sum, it) => sum + it.price * it.quantity, 0)
+      : lastItemsSubtotal;
+    const lastOrderedTotal = itemsTotal + lastShippingFee;
     const isLastCodNew = lastPaymentMethod === 'cod' && lastCodCustomerType === 'new';
     const lastDpAmount = isLastCodNew ? Math.ceil(lastOrderedTotal * 0.5) : 0;
     const lastRemainingCod = lastOrderedTotal - lastDpAmount;
@@ -492,6 +690,9 @@ export const KeranjangPage: React.FC = () => {
       `*No. WhatsApp:* ${customerPhone}\n` +
       `*Metode:* ${deliveryMode === 'pickup' ? 'Diambil ke Toko' : 'Kurir Pengantaran'}\n` +
       (deliveryMode === 'courier' && deliveryAddress ? `*Alamat Pengantaran:* ${deliveryAddress}\n` : '') +
+      (deliveryMode === 'courier' && lastDistanceKm !== null
+        ? `*Jarak & Ongkir:* ${lastDistanceKm} km — ${lastShippingFee === 0 ? `GRATIS (Free Ongkir ${FREE_SHIPPING_DISTANCE_KM} km)` : formatIDR(lastShippingFee)}\n`
+        : '') +
       `*Jadwal:* ${lastScheduleTime}\n` +
       `*Metode Pembayaran:* ${lastPaymentLabel}\n` +
       (isLastCodNew
@@ -500,6 +701,10 @@ export const KeranjangPage: React.FC = () => {
       `\n` +
       (allNotes.length > 0 ? `*Kartu Ucapan / Catatan:*\n${allNotes.map(n => `• ${n}`).join('\n')}\n\n` : '') +
       `*Rincian Kemasan & Produk:*\n${itemsList}\n\n` +
+      `*Subtotal Kue:* ${formatIDR(itemsTotal)}\n` +
+      (deliveryMode === 'courier'
+        ? `*Ongkos Kirim:* ${lastShippingFee === 0 ? 'GRATIS (Free Ongkir s.d. 5 km)' : formatIDR(lastShippingFee)}\n`
+        : '') +
       `*Total Tagihan:* ${formatIDR(lastOrderedTotal)}\n\n` +
       `Mohon segera diproses ya Admin Bintang Cake and Cookies. Terima kasih!`
     );
@@ -549,6 +754,18 @@ export const KeranjangPage: React.FC = () => {
           <div className="flex justify-between border-b border-[#F5EFE6] pb-2 gap-2">
             <span className="text-[#8C7A6B] shrink-0">Jadwal:</span>
             <span className="font-semibold text-[#8B5E3C] text-right">{lastScheduleTime}</span>
+          </div>
+          {deliveryMode === 'courier' && lastDistanceKm !== null && (
+            <div className="flex justify-between border-b border-[#F5EFE6] pb-2 gap-2">
+              <span className="text-[#8C7A6B] shrink-0">Ongkir ({lastDistanceKm} km):</span>
+              <span className={`font-price font-bold text-right ${lastShippingFee === 0 ? 'text-[#2C6E49]' : 'text-[#3D2314]'}`}>
+                {lastShippingFee === 0 ? 'FREE ONGKIR (≤ 5 km)' : formatIDR(lastShippingFee)}
+              </span>
+            </div>
+          )}
+          <div className="flex justify-between border-b border-[#F5EFE6] pb-2 gap-2">
+            <span className="text-[#8C7A6B] shrink-0">Total Tagihan:</span>
+            <span className="font-price font-bold text-[#4A2810] text-right">{formatIDR(lastOrderedTotal)}</span>
           </div>
           <div className="flex justify-between gap-2">
             <span className="text-[#8C7A6B] shrink-0">Pembayaran:</span>
@@ -648,6 +865,9 @@ export const KeranjangPage: React.FC = () => {
               setCustomerName('');
               setCustomerPhone('');
               setDeliveryAddress('');
+              setDistanceInput('');
+              setDistanceStatus(null);
+              isManualDistanceRef.current = false;
               setPickedDate('');
               setScheduleTime('');
               setActiveTab('produk');
@@ -801,18 +1021,46 @@ export const KeranjangPage: React.FC = () => {
             <span>Subtotal ({totalItems} Item Kue)</span>
             <span className="font-price font-bold text-[#3D2314]">{formatIDR(subtotal)}</span>
           </div>
-          <div className="flex justify-between">
-            <span>Estimasi Ongkos Kirim</span>
-            <span className="italic text-[#8C7A6B]">
-              {deliveryMode === 'pickup' ? 'Gratis (Ambil Sendiri)' : 'Dihitung saat pengiriman'}
-            </span>
+          <div className="flex justify-between items-start gap-2">
+            <span>Ongkos Kirim Kurir</span>
+            {deliveryMode === 'pickup' ? (
+              <span className="italic text-[#8C7A6B]">Gratis (Ambil Sendiri)</span>
+            ) : shippingCalc.isCalculated ? (
+              <div className="text-right">
+                {shippingCalc.isFree ? (
+                  <span className="font-bold text-[#2C6E49]">
+                    <span className="font-price line-through text-[#A8988B] font-normal mr-1">
+                      {formatIDR(shippingCalc.baseRateCost)}
+                    </span>
+                    FREE ONGKIR ({shippingCalc.rawDistanceKm} km)
+                  </span>
+                ) : (
+                  <span className="font-price font-bold text-[#3D2314]">
+                    +{formatIDR(shippingFee)}
+                  </span>
+                )}
+                <p className="text-[10px] text-[#8C7A6B]">
+                  {shippingCalc.isFree
+                    ? `Jarak ${shippingCalc.rawDistanceKm} km (Gratis s.d. ${FREE_SHIPPING_DISTANCE_KM} km)`
+                    : `${shippingCalc.rawDistanceKm} km • Free ${FREE_SHIPPING_DISTANCE_KM} km + ${shippingCalc.extraKm} km × ${formatIDR(SHIPPING_RATE_PER_KM)}`}
+                </p>
+              </div>
+            ) : (
+              <span className="italic text-[#8C7A6B] text-right">
+                Isi alamat / cek jarak di bawah
+              </span>
+            )}
           </div>
         </div>
 
         <div className="pt-2.5 border-t border-[#F5EFE6] flex items-center justify-between">
           <div>
             <span className="block text-xs font-bold text-[#3D2314]">Total Pembayaran</span>
-            <span className="text-[10px] text-[#8C7A6B]">Termasuk Dus Kemasan Eksklusif</span>
+            <span className="text-[10px] text-[#8C7A6B]">
+              {deliveryMode === 'courier' && shippingFee > 0
+                ? 'Termasuk ongkos kirim & dus kemasan'
+                : 'Termasuk Dus Kemasan Eksklusif'}
+            </span>
           </div>
           <span className="font-price font-bold text-lg text-[#3D2314]">
             {formatIDR(grandTotal)}
@@ -892,22 +1140,155 @@ export const KeranjangPage: React.FC = () => {
             />
           </div>
 
-          {/* Alamat Pengantaran Jika Memilih Kurir */}
+          {/* Alamat Pengantaran & Kalkulator Jarak Ongkir Jika Memilih Kurir */}
           {deliveryMode === 'courier' ? (
-            <div>
-              <label className="block text-[11px] font-semibold text-[#6B5749] mb-1">
-                Alamat Lengkap Pengantaran <span className="text-[#A03D2A]">*</span>
-              </label>
-              <textarea
-                rows={2}
-                value={deliveryAddress}
-                onChange={(e) => {
-                  setDeliveryAddress(e.target.value);
-                  if (validationError) setValidationError(null);
-                }}
-                placeholder="Masukkan jalan, nomor rumah, RT/RW, kelurahan, dan patokan pengantaran..."
-                className="w-full px-3 py-2 rounded-xl bg-[#F8F3EC] border border-[#E8DACB] font-medium text-[#3D2314] placeholder-[#A8988B] focus:outline-none focus:border-[#4A2810] text-xs resize-none"
-              />
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-[#6B5749] mb-1">
+                  Alamat Lengkap Pengantaran <span className="text-[#A03D2A]">*</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={deliveryAddress}
+                  onChange={(e) => {
+                    setDeliveryAddress(e.target.value);
+                    isManualDistanceRef.current = false;
+                    if (validationError) setValidationError(null);
+                  }}
+                  placeholder="Masukkan jalan, nomor rumah, RT/RW, kelurahan, dan kota..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#F8F3EC] border border-[#E8DACB] font-medium text-[#3D2314] placeholder-[#A8988B] focus:outline-none focus:border-[#4A2810] text-xs resize-none"
+                />
+              </div>
+
+              {/* Box Hitung Jarak Google Maps & Ongkos Kirim Otomatis */}
+              <div className="p-3 rounded-2xl bg-[#FAF5EE] border border-[#E8DACB] space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h5 className="text-[11px] font-bold text-[#3D2314] flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-[#A03D2A]" />
+                      <span>Ongkos Kirim per Kilometer</span>
+                    </h5>
+                    <p className="text-[10px] text-[#7A6657] leading-snug mt-0.5">
+                      Dari: <strong>Bintang Cake &amp; Cookies</strong> ({storeOriginAddress})
+                    </p>
+                  </div>
+                  <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-[#E3EFE3] text-[#2C6E49] shrink-0">
+                    Free {FREE_SHIPPING_DISTANCE_KM} km
+                  </span>
+                </div>
+
+                {/* Tombol Cek Jarak Otomatis, GPS, & Google Maps */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void calculateDistanceFromAddress()}
+                    disabled={isCalculatingDistance}
+                    className="py-1.5 px-2 rounded-xl bg-[#4A2810] hover:bg-[#341A08] disabled:bg-[#8C7A6B] text-white text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    {isCalculatingDistance ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <MapPin className="w-3 h-3" />
+                    )}
+                    <span>Cek Otomatis</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={calculateDistanceFromGps}
+                    disabled={isCalculatingDistance}
+                    className="py-1.5 px-2 rounded-xl bg-white hover:bg-[#F3E8DA] border border-[#E8DACB] text-[#4A2810] text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Navigation className="w-3 h-3" />
+                    <span>GPS Saya</span>
+                  </button>
+
+                  <a
+                    href={
+                      deliveryAddress.trim()
+                        ? buildGoogleMapsDirectionUrl(storeOriginAddress, deliveryAddress)
+                        : buildGoogleMapsDirectionUrl(storeOriginAddress, storeOriginAddress)
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="py-1.5 px-2 rounded-xl bg-white hover:bg-[#F3E8DA] border border-[#E8DACB] text-[#2C6E49] text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Google Maps</span>
+                  </a>
+                </div>
+
+                {distanceStatus && (
+                  <p
+                    className={`text-[10px] px-2.5 py-1.5 rounded-xl border leading-relaxed ${
+                      distanceStatus.type === 'success'
+                        ? 'bg-[#E3EFE3] border-[#C5DEC5] text-[#2C6E49] font-semibold'
+                        : distanceStatus.type === 'error'
+                        ? 'bg-[#FDECE8] border-[#F5C7B9] text-[#A03D2A]'
+                        : 'bg-white border-[#E8DACB] text-[#6B5749]'
+                    }`}
+                  >
+                    {distanceStatus.text}
+                  </p>
+                )}
+
+                {/* Input Jarak KM (Terisi otomatis atau disesuaikan dari Google Maps) */}
+                <div className="flex items-center justify-between gap-2 bg-white p-2.5 rounded-xl border border-[#E8DACB]">
+                  <div className="min-w-0">
+                    <label className="block text-[10.5px] font-bold text-[#3D2314]">
+                      Jarak Google Maps (km) <span className="text-[#A03D2A]">*</span>
+                    </label>
+                    <span className="text-[9.5px] text-[#8C7A6B]">
+                      ≤ 5 km GRATIS • &gt; 5 km +Rp 3.000/km
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      inputMode="decimal"
+                      value={distanceInput}
+                      onChange={(e) => {
+                        isManualDistanceRef.current = true;
+                        setDistanceInput(e.target.value);
+                        if (validationError) setValidationError(null);
+                      }}
+                      placeholder="0"
+                      className="w-20 px-2.5 py-1.5 rounded-lg bg-[#F8F3EC] border border-[#E8DACB] font-price font-bold text-xs text-right text-[#3D2314] focus:outline-none focus:border-[#4A2810]"
+                    />
+                    <span className="text-xs font-bold text-[#5C4534]">km</span>
+                  </div>
+                </div>
+
+                {/* Rincian Otomatis Tarif & Free Ongkir 5 km */}
+                {shippingCalc.isCalculated && (
+                  <div className="p-2.5 rounded-xl bg-white border border-[#E8DACB] space-y-1 text-[10.5px]">
+                    <div className="flex justify-between text-[#6B5749]">
+                      <span>Tarif Normal ({shippingCalc.billableDistanceKm} km × {formatIDR(SHIPPING_RATE_PER_KM)})</span>
+                      <span className="font-price font-semibold text-[#3D2314]">
+                        {formatIDR(shippingCalc.baseRateCost)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#2C6E49] font-semibold">
+                      <span>Potongan Free Ongkir (≤ {FREE_SHIPPING_DISTANCE_KM} km)</span>
+                      <span className="font-price">-{formatIDR(shippingCalc.freeShippingDiscount)}</span>
+                    </div>
+                    <div className="pt-1 border-t border-[#F5EFE6] flex justify-between items-center font-bold text-[#3D2314]">
+                      <span>Ongkos Kirim Dikenakan</span>
+                      <span className={`font-price ${shippingCalc.isFree ? 'text-[#2C6E49]' : 'text-[#A03D2A]'}`}>
+                        {shippingCalc.isFree
+                          ? 'FREE ONGKIR (Rp 0)'
+                          : `+${formatIDR(shippingCalc.shippingFee)} (${shippingCalc.extraKm} km tambahan)`}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center font-bold text-[#4A2810]">
+                      <span>Total Kue + Ongkir</span>
+                      <span className="font-price text-xs">{formatIDR(grandTotal)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div className="p-2.5 rounded-xl bg-[#FAF5EE] border border-[#E8DACB] text-[11px] text-[#5C4534] flex items-start gap-2">
@@ -1234,6 +1615,31 @@ export const KeranjangPage: React.FC = () => {
             <span>{validationError}</span>
           </div>
         )}
+
+        {/* Ringkasan Cepat Total Sebelum Tombol Pesan */}
+        <div className="p-3 rounded-2xl bg-[#FAF5EE] border border-[#E8DACB] flex items-center justify-between text-xs">
+          <div>
+            <span className="text-[10.5px] text-[#8C7A6B] block">
+              Total yang Harus Dibayar
+              {deliveryMode === 'courier' && shippingCalc.isCalculated
+                ? shippingFee > 0
+                  ? ` (Termasuk Ongkir ${formatIDR(shippingFee)})`
+                  : ' (Free Ongkir ≤ 5 km)'
+                : ''}
+            </span>
+            <span className="font-price font-bold text-sm text-[#3D2314]">
+              {formatIDR(grandTotal)}
+            </span>
+          </div>
+          {paymentMethod === 'cod' && codCustomerType === 'new' && (
+            <div className="text-right">
+              <span className="text-[10px] text-[#A03D2A] block font-semibold">DP 50% Sekarang</span>
+              <span className="font-price font-bold text-xs text-[#A03D2A]">
+                {formatIDR(Math.ceil(grandTotal * 0.5))}
+              </span>
+            </div>
+          )}
+        </div>
 
         <button
           onClick={handleCheckout}
