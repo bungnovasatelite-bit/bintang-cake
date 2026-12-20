@@ -1167,7 +1167,10 @@ export const KeranjangPage: React.FC = () => {
             <div className="space-y-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-[#6B5749] mb-1">
-                  Alamat Lengkap Pengantaran <span className="text-[#A03D2A]">*</span>
+                  Alamat Lengkap Pengantaran <span className="text-[#A03D2A]">*</span>{' '}
+                  <span className="text-[10px] font-normal text-[#8B5E3C]">
+                    (wajib diisi lengkap untuk perhitungan ongkos kirim)
+                  </span>
                 </label>
                 <textarea
                   rows={2}

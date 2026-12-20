@@ -169,6 +169,18 @@ function buildBoundedAddressCandidates(rawAddress: string, cityHint = 'Samarinda
     .trim();
   if (bareStreet && bareStreet.length >= 4) {
     candidates.add(hasExplicitCity(bareStreet) ? bareStreet : `${bareStreet} ${cityHint}`);
+
+    // Fallback nama kawasan/jalan utama jika nama sub-cluster/jalan kecil (misal "bengkuring srikaya") tidak terindeks
+    const words = bareStreet.split(/\s+/).filter((w) => w.length >= 3 && !/^(jalan|kota|kecamatan|kelurahan)$/i.test(w));
+    if (words.length >= 2) {
+      candidates.add(`${words.slice(0, -1).join(' ')} ${cityHint}`);
+      if (words[0].length >= 4) {
+        candidates.add(`${words[0]} ${cityHint}`);
+      }
+      if (words[words.length - 1].length >= 4) {
+        candidates.add(`Jalan ${words[words.length - 1]} ${cityHint}`);
+      }
+    }
   }
 
   return Array.from(candidates).filter((c) => c.length >= 4);
