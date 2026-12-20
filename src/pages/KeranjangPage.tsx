@@ -35,9 +35,12 @@ import { pushOrderToSupabase } from '../lib/database';
 import {
   SHIPPING_RATE_PER_KM,
   FREE_SHIPPING_DISTANCE_KM,
+  MAX_LOCAL_AUTO_DISTANCE_KM,
+  DEFAULT_STORE_ORIGIN_COORDS,
   Coordinates,
   calculateCourierShipping,
   buildGoogleMapsDirectionUrl,
+  resolveKnownStoreOrigin,
   geocodeIndonesianAddress,
   fetchDrivingDistanceKm,
   extractCityHintFromDisplay,
@@ -106,9 +109,14 @@ export const KeranjangPage: React.FC = () => {
   const [isQrisDownloaded, setIsQrisDownloaded] = useState(false);
   const [qrisModalAmount, setQrisModalAmount] = useState<number | null>(null);
 
-  // Perhitungan ongkos kirim kurir (Rp 3.000/km, Free Ongkir <= 5 km)
+  // Perhitungan ongkos kirim kurir (Rp 5.000/km dari Titik 0 Toko, Diskon Free Ongkir <= 5 km)
   const storeOriginAddress =
     storeConfig.boutiqueAddress?.trim() || 'Jl. KH.Wahid Hasyim 2 GG.Sungai 1 RT.11 No.83';
+  const knownStoreCoords = resolveKnownStoreOrigin(
+    storeOriginAddress,
+    storeConfig.storeLatitude,
+    storeConfig.storeLongitude
+  );
   const normalizedDistanceStr = distanceInput.replace(',', '.').trim();
   const parsedDistanceKm =
     normalizedDistanceStr !== '' && !Number.isNaN(Number(normalizedDistanceStr))
@@ -122,11 +130,8 @@ export const KeranjangPage: React.FC = () => {
   const grandTotal = subtotal + shippingFee;
 
   const resolveStoreCoords = async (): Promise<Coordinates | null> => {
-    if (
-      typeof storeConfig.storeLatitude === 'number' &&
-      typeof storeConfig.storeLongitude === 'number'
-    ) {
-      return { lat: storeConfig.storeLatitude, lon: storeConfig.storeLongitude };
+    if (knownStoreCoords) {
+      return knownStoreCoords;
     }
     if (
       storeCoordsCacheRef.current &&
@@ -134,11 +139,11 @@ export const KeranjangPage: React.FC = () => {
     ) {
       return storeCoordsCacheRef.current.coords;
     }
-    const found = await geocodeIndonesianAddress(storeOriginAddress);
+    const found = await geocodeIndonesianAddress(storeOriginAddress, DEFAULT_STORE_ORIGIN_COORDS);
     if (found) {
       storeCoordsCacheRef.current = { address: storeOriginAddress, coords: found };
     }
-    return found;
+    return found || DEFAULT_STORE_ORIGIN_COORDS;
   };
 
   const calculateDistanceFromAddress = async (overrideAddress?: string) => {
@@ -154,7 +159,7 @@ export const KeranjangPage: React.FC = () => {
     setIsCalculatingDistance(true);
     setDistanceStatus({
       type: 'info',
-      text: 'Menghitung jarak dari alamat Bintang Cake & Cookies...',
+      text: 'Menghitung jarak dari Titik 0 Bintang Cake & Cookies...',
     });
 
     try {
@@ -162,22 +167,31 @@ export const KeranjangPage: React.FC = () => {
       if (!originCoords) {
         setDistanceStatus({
           type: 'error',
-          text: 'Titik lokasi toko belum terjangkau otomatis. Klik "Buka Google Maps" lalu isi angka jarak (km).',
+          text: 'Titik lokasi toko belum terjangkau otomatis. Klik "Google Maps" lalu isi angka jarak (km).',
         });
         return;
       }
 
       const cityHint = extractCityHintFromDisplay(originCoords.displayName);
-      const destCoords = await geocodeIndonesianAddress(destText, cityHint);
+      const destCoords = await geocodeIndonesianAddress(destText, originCoords, cityHint);
       if (!destCoords) {
         setDistanceStatus({
           type: 'info',
-          text: 'Nama gang/alamat spesifik belum ditemukan otomatis di peta. Gunakan tombol "GPS Saya" atau cek jarak di "Buka Google Maps", lalu ketik jarak (km).',
+          text: 'Nama gang/alamat spesifik belum ditemukan otomatis di peta. Klik "Google Maps" untuk cek jarak pasti dari toko, lalu ketik angka km di kolom Jarak.',
         });
         return;
       }
 
       const { distanceKm, source } = await fetchDrivingDistanceKm(originCoords, destCoords);
+      if (distanceKm > MAX_LOCAL_AUTO_DISTANCE_KM) {
+        setDistanceInput('');
+        setDistanceStatus({
+          type: 'error',
+          text: `Alamat terdeteksi terlalu jauh (${distanceKm} km, kemungkinan di luar kota). Klik "Google Maps" untuk melihat jarak sebenarnya lalu ketik angka km yang sesuai.`,
+        });
+        return;
+      }
+
       isManualDistanceRef.current = false;
       setDistanceInput(String(distanceKm));
       setValidationError(null);
@@ -185,7 +199,7 @@ export const KeranjangPage: React.FC = () => {
         type: 'success',
         text:
           source === 'route'
-            ? `Jarak rute jalan terdeteksi otomatis: ${distanceKm} km.`
+            ? `Jarak dari Titik 0 toko terdeteksi otomatis: ${distanceKm} km.`
             : `Perkiraan jarak terdeteksi: ${distanceKm} km. Anda dapat menyesuaikan angka km sesuai Google Maps.`,
       });
     } finally {
@@ -225,12 +239,20 @@ export const KeranjangPage: React.FC = () => {
             lon: pos.coords.longitude,
           };
           const { distanceKm } = await fetchDrivingDistanceKm(originCoords, destCoords);
+          if (distanceKm > MAX_LOCAL_AUTO_DISTANCE_KM) {
+            setDistanceInput('');
+            setDistanceStatus({
+              type: 'error',
+              text: `Jarak GPS terdeteksi terlalu jauh (${distanceKm} km). Silakan cek di "Google Maps" dan ketik jarak pengantaran (km).`,
+            });
+            return;
+          }
           isManualDistanceRef.current = false;
           setDistanceInput(String(distanceKm));
           setValidationError(null);
           setDistanceStatus({
             type: 'success',
-            text: `Jarak dari GPS Anda ke toko terdeteksi: ${distanceKm} km.`,
+            text: `Jarak dari GPS Anda ke Titik 0 toko terdeteksi: ${distanceKm} km.`,
           });
         } finally {
           setIsCalculatingDistance(false);
@@ -1166,14 +1188,14 @@ export const KeranjangPage: React.FC = () => {
                   <div>
                     <h5 className="text-[11px] font-bold text-[#3D2314] flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-[#A03D2A]" />
-                      <span>Ongkos Kirim per Kilometer</span>
+                      <span>Ongkos Kirim per Kilometer (Rp 5.000/km)</span>
                     </h5>
                     <p className="text-[10px] text-[#7A6657] leading-snug mt-0.5">
-                      Dari: <strong>Bintang Cake &amp; Cookies</strong> ({storeOriginAddress})
+                      Titik 0: <strong>Bintang Cake &amp; Cookies</strong> ({storeOriginAddress})
                     </p>
                   </div>
                   <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-[#E3EFE3] text-[#2C6E49] shrink-0">
-                    Free {FREE_SHIPPING_DISTANCE_KM} km
+                    Diskon ≤ {FREE_SHIPPING_DISTANCE_KM} km
                   </span>
                 </div>
 
@@ -1206,8 +1228,8 @@ export const KeranjangPage: React.FC = () => {
                   <a
                     href={
                       deliveryAddress.trim()
-                        ? buildGoogleMapsDirectionUrl(storeOriginAddress, deliveryAddress)
-                        : buildGoogleMapsDirectionUrl(storeOriginAddress, storeOriginAddress)
+                        ? buildGoogleMapsDirectionUrl(storeOriginAddress, deliveryAddress, knownStoreCoords)
+                        : buildGoogleMapsDirectionUrl(storeOriginAddress, storeOriginAddress, knownStoreCoords)
                     }
                     target="_blank"
                     rel="noreferrer"
@@ -1239,7 +1261,7 @@ export const KeranjangPage: React.FC = () => {
                       Jarak Google Maps (km) <span className="text-[#A03D2A]">*</span>
                     </label>
                     <span className="text-[9.5px] text-[#8C7A6B]">
-                      ≤ 5 km GRATIS • &gt; 5 km +Rp 3.000/km
+                      ≤ 5 km GRATIS (Diskon 100%) • &gt; 5 km +Rp 5.000/km
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
